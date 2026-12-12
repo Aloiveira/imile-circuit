@@ -164,8 +164,7 @@ object Parser {
         if (street.length < 3) return null
         // endereço completo termina em "Cidade,Estado": se não, foi cortado — não aceita
         if (strict && (state.isBlank() || city.isBlank())) return null
-        return Delivery(name, street, number, comp, district, city, state, count,
-            listOf(first, district, city, state).filter { it.isNotBlank() }.joinToString(", "))
+        return Delivery(name, street, number, comp, district, city, state, count, s)
     }
 
     private fun toUf(s: String): String? {

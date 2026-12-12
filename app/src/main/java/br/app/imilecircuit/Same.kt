@@ -26,44 +26,65 @@ object Same {
         return 1.0 - prev[b.length].toDouble() / maxOf(a.length, b.length)
     }
 
-    /** Nomes iguais apesar de erro de leitura ou de nome cortado ("santos" x "Valeria ... dos santos"). */
-    fun sameName(x: String, y: String): Boolean {
+    /** Todos os números do endereço, na ordem: "Rua Atucupe 342 bloco 13 ap 19" -> [342, 13, 19]. */
+    private fun nums(s: String) = Regex("\\d+").findAll(s).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
+
+    /** Nomes compatíveis, tolerando erro de leitura e nome cortado ("via" x "Flávia"). */
+    fun sameName(x: String, y: String, loose: Boolean): Boolean {
         val a = letters(x); val b = letters(y)
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (ratio(a, b) >= 0.72) return true
+        if (a.isEmpty() || b.isEmpty()) return true            // nome não lido não serve para separar
+        val r = ratio(a, b)
+        if (r >= (if (loose) 0.6 else 0.85)) return true
         val (short, long) = if (a.length <= b.length) a to b else b to a
-        return short.length >= 4 && (long.startsWith(short) || long.endsWith(short))
+        return short.length >= (if (loose) 3 else 5) && long.contains(short)
     }
 
-    /** Mesmo lugar: mesma rua (tolerando erro de leitura) e mesmo número. */
+    /** Mesmo lugar (para juntar numa parada só no Excel): mesma rua e mesmo número da casa. */
     fun samePlace(a: Delivery, b: Delivery): Boolean {
-        val na = digits(a.number); val nb = digits(b.number)
-        if (na != nb) return false
-        if (ratio(letters(a.street), letters(b.street)) < 0.7) return false
+        val pa = place(a); val pb = place(b)
+        if (pa.second != pb.second) return false
+        if (ratio(pa.first, pb.first) < 0.7) return false
         val ca = letters(a.city); val cb = letters(b.city)
         return ca.isEmpty() || cb.isEmpty() || ratio(ca, cb) >= 0.7
     }
 
-    /** Mesma ENTREGA (mesmo cliente no mesmo lugar). É a trava contra paradas repetidas. */
-    fun delivery(a: Delivery, b: Delivery): Boolean {
-        if (!samePlace(a, b)) return false
-        if (a.name.isNotBlank() && b.name.isNotBlank()) return sameName(a.name, b.name)
-        // leituras antigas sem nome: decide pelo complemento
-        val xa = letters(a.complement); val xb = letters(b.complement)
-        return xa.isEmpty() || xb.isEmpty() || ratio(xa, xb) >= 0.6
+    /** Rua (só letras) e número da casa, tirados do texto original: não depende da separação em campos. */
+    private fun place(d: Delivery): Pair<String, String> {
+        val m = Regex("^(\\D+?)(\\d+)").find(d.raw.ifBlank { d.street + " " + d.number })
+        return if (m != null) letters(m.groupValues[1]) to m.groupValues[2].trimStart('0')
+               else letters(d.street) to digits(d.number).trimStart('0')
     }
 
-    /** Junta duas leituras da mesma entrega, ficando com o que estiver mais completo. */
+    /**
+     * Mesma ENTREGA. É a trava contra paradas repetidas:
+     *  - os números do endereço (casa, bloco, apartamento) batem, o texto do endereço é quase igual
+     *    e o nome é compatível  -> mesma entrega;
+     *  - ou: nome praticamente igual + endereço muito parecido (tolera 1 número lido errado).
+     * Pessoas diferentes no mesmo prédio têm bloco/apartamento diferentes E nomes diferentes: ficam separadas.
+     */
+    fun delivery(a: Delivery, b: Delivery): Boolean {
+        val fa = letters(a.raw.ifBlank { a.line1 }); val fb = letters(b.raw.ifBlank { b.line1 })
+        val text = ratio(fa, fb)
+        val na = nums(a.raw.ifBlank { a.line1 }); val nb = nums(b.raw.ifBlank { b.line1 })
+        if (na == nb && text >= 0.75 && sameName(a.name, b.name, loose = true)) return true
+        // mesmo nome + mesma rua e número da casa = mesma pessoa, mesmo que o resto tenha sido lido cortado
+        if (a.name.isNotBlank() && b.name.isNotBlank() && sameName(a.name, b.name, loose = false) && samePlace(a, b)) return true
+        val digitsClose = ratio(na.joinToString(" "), nb.joinToString(" ")) >= 0.7
+        return digitsClose && text >= 0.85 && a.name.isNotBlank() && b.name.isNotBlank() && sameName(a.name, b.name, loose = false)
+    }
+
+    /** Junta duas leituras da mesma entrega: fica com a leitura mais completa e preenche o que faltar. */
     fun merge(a: Delivery, b: Delivery): Delivery {
+        val (best, other) = if (b.raw.length > a.raw.length) b to a else a to b
         fun pick(x: String, y: String) = if (x.isBlank()) y else x
-        return a.copy(
-            name = if (b.name.length > a.name.length) b.name else a.name,   // fica com o nome mais completo
-            number = pick(a.number, b.number),
-            complement = pick(a.complement, b.complement),
-            district = pick(a.district, b.district),
-            city = pick(a.city, b.city),
-            state = pick(a.state, b.state),
-            count = if (b.count > 0) b.count else a.count  // o iMile atualiza o número: vale a leitura mais recente
+        return best.copy(
+            name = if (other.name.length > best.name.length) other.name else best.name,
+            number = pick(best.number, other.number),
+            complement = pick(best.complement, other.complement),
+            district = pick(best.district, other.district),
+            city = pick(best.city, other.city),
+            state = pick(best.state, other.state),
+            count = if (b.count > 0) b.count else a.count    // o iMile atualiza o número: vale a leitura mais recente
         )
     }
 }
