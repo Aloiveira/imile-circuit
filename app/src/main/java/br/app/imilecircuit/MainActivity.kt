@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var statHoods: TextView
     private lateinit var actionHolder: FrameLayout
     private lateinit var countChip: TextView
+    private lateinit var appLine: TextView
     private lateinit var empty: View
     private lateinit var adapter: DeliveryAdapter
 
@@ -143,6 +144,12 @@ class MainActivity : Activity() {
             setOnClickListener { confirmClear() }
         }, LinearLayout.LayoutParams(dp(56), dp(54)))
         box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+
+        appLine = label("", 13f, C.mute).apply {
+            setPadding(dp(4), dp(14), dp(4), dp(4))
+            setOnClickListener { chooseDeliveryApp(openAfter = false) }
+        }
+        box.addView(appLine)
 
         val sec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sec.addView(label("Entregas capturadas", 18f, C.ink, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -264,6 +271,10 @@ class MainActivity : Activity() {
         statusDot.background = rounded(if (on) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
         statusText.text = if (on) "Capturando — abra o iMile" else "Captura desligada"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
+        appLine.text = android.text.Html.fromHtml(
+            "Ao iniciar, abre: <b>" + android.text.TextUtils.htmlEncode(appName ?: "escolher app") + "</b> &nbsp;<font color='#2F4BFF'>trocar</font>",
+            android.text.Html.FROM_HTML_MODE_LEGACY)
         renderMainButton()
         adapter.notifyDataSetChanged()
     }
@@ -287,6 +298,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        // descobre o app de entregas antes, para abrir direto depois da permissão
+        if (deliveryPkg() == null) { chooseDeliveryApp(openAfter = false) { start() }; return }
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
@@ -302,9 +315,55 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, CaptureService::class.java)
             .putExtra(CaptureService.EXTRA_CODE, resultCode)
             .putExtra(CaptureService.EXTRA_DATA, data))
-        val imile = packageManager.getInstalledApplications(0)
-            .firstOrNull { it.packageName.contains("imile", true) && packageManager.getLaunchIntentForPackage(it.packageName) != null }
-        imile?.let { startActivity(packageManager.getLaunchIntentForPackage(it.packageName)) } ?: moveTaskToBack(true)
+        // vai direto para o app de entregas (não volta para este app)
+        actionHolder.postDelayed({ openDeliveryApp(askIfUnknown = true) }, 350)
+    }
+
+    // ---------------- app de entregas ----------------
+    private val prefs by lazy { getSharedPreferences("config", MODE_PRIVATE) }
+
+    private data class AppItem(val pkg: String, val label: String)
+
+    private fun launcherApps(): List<AppItem> {
+        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(q, 0)
+            .map { AppItem(it.activityInfo.packageName, it.loadLabel(packageManager).toString()) }
+            .filter { it.pkg != packageName }
+            .distinctBy { it.pkg }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    /** O app escolhido, ou o que tiver "iMile" no nome. */
+    private fun deliveryPkg(): String? {
+        prefs.getString("app_entregas", null)?.let { p ->
+            if (packageManager.getLaunchIntentForPackage(p) != null) return p
+        }
+        val found = launcherApps().firstOrNull { it.label.contains("imile", true) || it.pkg.contains("imile", true) }
+        found?.let { prefs.edit().putString("app_entregas", it.pkg).apply() }
+        return found?.pkg
+    }
+
+    private fun openDeliveryApp(askIfUnknown: Boolean) {
+        val pkg = deliveryPkg()
+        val launch = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            startActivity(launch)
+            overridePendingTransition(0, 0)
+        } else if (askIfUnknown) chooseDeliveryApp(openAfter = true)
+    }
+
+    private fun chooseDeliveryApp(openAfter: Boolean, then: (() -> Unit)? = null) {
+        val apps = launcherApps()
+        AlertDialog.Builder(this)
+            .setTitle("Qual é o seu app de entregas?")
+            .setItems(apps.map { it.label }.toTypedArray()) { _, i ->
+                prefs.edit().putString("app_entregas", apps[i].pkg).apply()
+                refresh()
+                if (openAfter) openDeliveryApp(askIfUnknown = false)
+                then?.invoke()
+            }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     private fun confirmRemove(pos: Int, street: String) {

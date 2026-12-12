@@ -14,15 +14,15 @@ object Store {
     @Synchronized
     fun all(ctx: Context): List<Delivery> { load(ctx); return items.toList() }
 
-    /** Junta as entregas novas; devolve quantas eram novas. */
+    /** Junta as entregas novas; devolve quantas eram novas. Nunca repete a mesma entrega. */
     @Synchronized
     fun add(ctx: Context, list: List<Delivery>): Int {
         load(ctx)
         var n = 0
         for (d in list) {
-            val i = items.indexOfFirst { it.key == d.key }
+            val i = items.indexOfFirst { Same.delivery(it, d) }
             if (i < 0) { items += d; n++ }
-            else if (items[i].name.isBlank() && d.name.isNotBlank()) items[i] = items[i].copy(name = d.name, count = d.count)
+            else items[i] = Same.merge(items[i], d)
         }
         if (list.isNotEmpty()) save(ctx)
         listener?.invoke()
@@ -49,6 +49,13 @@ object Store {
                 )
             }
         }
+        // limpa repetidas que versões anteriores guardaram
+        val clean = mutableListOf<Delivery>()
+        for (d in items) {
+            val i = clean.indexOfFirst { Same.delivery(it, d) }
+            if (i < 0) clean += d else clean[i] = Same.merge(clean[i], d)
+        }
+        if (clean.size != items.size) { items.clear(); items += clean; save(ctx) }
     }
 
     private fun save(ctx: Context) {
