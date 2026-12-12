@@ -7,7 +7,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -15,9 +15,14 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.Button
+import android.widget.AbsListView
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -31,47 +36,35 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private val reqCapture = 7
-    private lateinit var info: TextView
-    private lateinit var startBtn: Button
-    private lateinit var adapter: ArrayAdapter<String>
+    private var items: List<Delivery> = emptyList()
+
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var statDeliveries: TextView
+    private lateinit var statPackages: TextView
+    private lateinit var statHoods: TextView
+    private lateinit var actionHolder: FrameLayout
+    private lateinit var countChip: TextView
+    private lateinit var empty: View
+    private lateinit var adapter: DeliveryAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val dp = resources.displayMetrics.density
-        val pad = (16 * dp).toInt()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad * 2, pad, pad)
-            setBackgroundColor(Color.WHITE)
-        }
-        root.addView(TextView(this).apply {
-            text = "iMile → Circuit"; textSize = 28f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.rgb(29, 43, 216))
-        })
-        root.addView(TextView(this).apply {
-            text = "1. Toque em Iniciar captura e permita gravar a tela inteira.\n" +
-                   "2. Abra a lista de entregas no iMile.\n" +
-                   "3. Use o botão flutuante: Capturar a cada tela, ou Auto e role devagar.\n" +
-                   "4. Toque em Concluir e depois em Gerar Excel."
-            textSize = 15f; setTextColor(Color.DKGRAY); setPadding(0, pad / 2, 0, pad / 2)
-        })
-        startBtn = Button(this).apply { setOnClickListener { start() } }
-        root.addView(startBtn)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        row.addView(Button(this).apply { text = "Gerar Excel"; setOnClickListener { export() } }, lp)
-        row.addView(Button(this).apply { text = "Limpar lista"; setOnClickListener { confirmClear() } }, lp)
-        root.addView(row)
-        info = TextView(this).apply { textSize = 15f; setTextColor(Color.BLACK); setPadding(0, pad / 2, 0, pad / 4) }
-        root.addView(info)
-        root.addView(TextView(this).apply {
-            text = "Toque e segure uma entrega para apagar."; textSize = 12f; setTextColor(Color.GRAY)
-        })
-        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
+        window.statusBarColor = C.primary
+        window.navigationBarColor = C.bg
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
+        root.addView(buildHeader())
+
+        adapter = DeliveryAdapter()
         val list = ListView(this).apply {
+            divider = null; dividerHeight = 0; selector = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+            clipToPadding = false; setPadding(0, 0, 0, dp(24))
+            addHeaderView(buildActions(), null, false)
+            addFooterView(buildEmpty(), null, false)
             this.adapter = this@MainActivity.adapter
-            setOnItemLongClickListener { _, _, pos, _ ->
-                Store.remove(this@MainActivity, pos); refresh(); true
-            }
         }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -80,27 +73,215 @@ class MainActivity : Activity() {
 
     override fun onResume() { super.onResume(); refresh() }
 
-    private fun refresh() {
-        val all = Store.all(this)
-        info.text = "${all.size} entregas capturadas"
-        adapter.clear()
-        adapter.addAll(all.map { d ->
-            buildString {
-                append(d.line1)
-                if (d.complement.isNotBlank()) append(" (").append(d.complement).append(")")
-                append("\n").append(listOf(d.city, d.state).filter { it.isNotBlank() }.joinToString("/"))
-                if (d.name.isNotBlank()) append(" · ").append(d.name)
-                if (d.count > 1) append(" · ").append(d.count).append(" pacotes")
+    // ---------------- cabeçalho ----------------
+    private fun buildHeader(): View {
+        val h = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(24))
+            background = gradient(C.primary, C.deep).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
             }
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         })
-        startBtn.text = if (CaptureService.running) "Parar captura" else "Iniciar captura"
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
+        titles.addView(label("iMile → Circuit", 22f, Color.WHITE, true))
+        titles.addView(label("Endereços do iMile direto na sua rota", 13f, Color.argb(190, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
+        top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        h.addView(top)
+
+        // status
+        val chip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.argb(38, 255, 255, 255), 99)
+            setPadding(dp(12), dp(7), dp(14), dp(7))
+        }
+        statusDot = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)) }
+        statusText = label("", 13f, Color.WHITE, true).apply { setPadding(dp(8), 0, 0, 0) }
+        chip.addView(statusDot); chip.addView(statusText)
+        h.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+
+        // números
+        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun stat(caption: String): TextView {
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val num = label("0", 30f, Color.WHITE, true)
+            col.addView(num)
+            col.addView(label(caption, 12f, Color.argb(170, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
+            stats.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            return num
+        }
+        statDeliveries = stat("entregas")
+        statPackages = stat("pacotes")
+        statHoods = stat("bairros")
+        h.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        return h
     }
 
+    // ---------------- ações ----------------
+    private fun buildActions(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(6))
+            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        actionHolder = FrameLayout(this)
+        box.addView(actionHolder)
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(pill("Gerar Excel", R.drawable.ic_download, rounded(C.accent, 16), Color.WHITE) { export() }.apply { lift(2) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        row.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = touchable(rounded(Color.WHITE, 16, C.line), Color.argb(30, 229, 72, 77))
+            isClickable = true; contentDescription = "Limpar lista"
+            addView(icon(R.drawable.ic_delete, C.danger, 22))
+            setOnClickListener { confirmClear() }
+        }, LinearLayout.LayoutParams(dp(56), dp(54)))
+        box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+
+        val sec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sec.addView(label("Entregas capturadas", 18f, C.ink, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        countChip = label("0", 13f, C.primary, true).apply {
+            background = rounded(C.soft, 99); setPadding(dp(10), dp(5), dp(10), dp(5))
+        }
+        sec.addView(countChip)
+        box.addView(sec, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(26) })
+        box.addView(label("Toque no × para tirar uma entrega da lista.", 12f, C.mute).apply { setPadding(0, dp(6), 0, dp(4)) })
+        return box
+    }
+
+    private fun renderMainButton() {
+        actionHolder.removeAllViews()
+        val btn = if (CaptureService.running)
+            pill("Parar captura", R.drawable.ic_stop, rounded(Color.WHITE, 16, C.danger, 2), C.danger) { start() }
+        else
+            pill("Iniciar captura", R.drawable.ic_scan, gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { start() }
+                .apply { lift(6); minimumHeight = dp(60) }
+        actionHolder.addView(btn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    // ---------------- estado vazio ----------------
+    private fun buildEmpty(): View {
+        val wrap = FrameLayout(this).apply {
+            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(22), dp(20), dp(20))
+            background = rounded(Color.WHITE, 20); lift(1)
+        }
+        card.addView(FrameLayout(this).apply {
+            background = rounded(C.soft, 99)
+            addView(icon(R.drawable.ic_pin, C.primary, 30), FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(60), dp(60)))
+        card.addView(label("Nenhuma entrega ainda", 17f, C.ink, true).apply { setPadding(0, dp(14), 0, dp(14)) })
+        val steps = listOf(
+            "Toque em Iniciar captura e permita gravar a tela inteira.",
+            "Abra a lista de entregas no iMile.",
+            "Toque na bolha para capturar, ou ligue o Auto e role devagar.",
+            "Volte aqui e toque em Gerar Excel."
+        )
+        steps.forEachIndexed { i, s ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, dp(5)) }
+            r.addView(label("${i + 1}", 13f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = rounded(C.primary, 99)
+            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            r.addView(label(s, 14f, C.mute).apply { setPadding(dp(12), dp(3), 0, 0); setLineSpacing(0f, 1.2f) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(r)
+        }
+        wrap.addView(card)
+        empty = card
+        return wrap
+    }
+
+    // ---------------- lista ----------------
+    private inner class DeliveryAdapter : BaseAdapter() {
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val d = items[position]
+            val wrap = FrameLayout(this@MainActivity).apply {
+                layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setPadding(dp(16), dp(5), dp(16), dp(5))
+            }
+            val card = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(14), dp(8), dp(14))
+                background = rounded(Color.WHITE, 18); lift(1)
+            }
+            card.addView(label("${position + 1}", 14f, C.primary, true).apply {
+                gravity = Gravity.CENTER; background = rounded(C.soft, 12)
+            }, LinearLayout.LayoutParams(dp(38), dp(38)))
+
+            val mid = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(6), 0) }
+            val street = buildString {
+                append(d.street); if (d.number.isNotBlank()) append(", ").append(d.number)
+                if (d.complement.isNotBlank()) append(" · ").append(d.complement)
+            }
+            mid.addView(label(street, 15f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) })
+            val place = listOf(d.district, listOf(d.city, d.state).filter { it.isNotBlank() }.joinToString("/")).filter { it.isNotBlank() }.joinToString(" · ")
+            if (place.isNotBlank()) mid.addView(label(place, 13f, C.mute).apply { setPadding(0, dp(5), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            if (d.name.isNotBlank() || d.count > 1) {
+                val r = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
+                if (d.name.isNotBlank()) {
+                    r.addView(icon(R.drawable.ic_person, C.mute, 15))
+                    r.addView(label(d.name, 13f, C.ink).apply { setPadding(dp(5), 0, dp(10), 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                if (d.count > 1) r.addView(label("${d.count} pacotes", 12f, Color.parseColor("#B45309"), true).apply {
+                    background = rounded(Color.parseColor("#FFF1E3"), 99); setPadding(dp(9), dp(4), dp(9), dp(4))
+                })
+                mid.addView(r)
+            }
+            card.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            card.addView(FrameLayout(this@MainActivity).apply {
+                background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(30, 229, 72, 77))
+                isClickable = true; contentDescription = "Remover"
+                addView(icon(R.drawable.ic_close, Color.parseColor("#A3A8C3"), 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                setOnClickListener { confirmRemove(position, street) }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            wrap.addView(card)
+            return wrap
+        }
+    }
+
+    private fun refresh() {
+        items = Store.all(this)
+        statDeliveries.text = items.size.toString()
+        statPackages.text = items.sumOf { it.count }.toString()
+        statHoods.text = items.map { norm(it.district) }.filter { it.isNotBlank() }.distinct().size.toString()
+        countChip.text = items.size.toString()
+        val on = CaptureService.running
+        statusDot.background = rounded(if (on) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
+        statusText.text = if (on) "Capturando — abra o iMile" else "Captura desligada"
+        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        renderMainButton()
+        adapter.notifyDataSetChanged()
+    }
+
+    // ---------------- captura ----------------
     private fun start() {
-        if (CaptureService.running) { stopService(Intent(this, CaptureService::class.java)); startBtn.postDelayed({ refresh() }, 300); return }
+        if (CaptureService.running) {
+            stopService(Intent(this, CaptureService::class.java))
+            actionHolder.postDelayed({ refresh() }, 300); return
+        }
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Ative \"Sobrepor a outros apps\" para o botão flutuante e volte aqui", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            AlertDialog.Builder(this)
+                .setTitle("Permitir botão flutuante")
+                .setMessage("Para a bolha de captura aparecer sobre o iMile, ative \"Sobrepor a outros apps\" para o iMile → Circuit e volte aqui.")
+                .setPositiveButton("Abrir configurações") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Agora não", null).show()
             return
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -121,19 +302,25 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, CaptureService::class.java)
             .putExtra(CaptureService.EXTRA_CODE, resultCode)
             .putExtra(CaptureService.EXTRA_DATA, data))
-        Toast.makeText(this, "Pronto! Abra o iMile e use o botão flutuante", Toast.LENGTH_LONG).show()
-        // tenta abrir o iMile direto
         val imile = packageManager.getInstalledApplications(0)
             .firstOrNull { it.packageName.contains("imile", true) && packageManager.getLaunchIntentForPackage(it.packageName) != null }
         imile?.let { startActivity(packageManager.getLaunchIntentForPackage(it.packageName)) } ?: moveTaskToBack(true)
     }
 
+    private fun confirmRemove(pos: Int, street: String) {
+        AlertDialog.Builder(this).setTitle("Remover entrega?").setMessage(street)
+            .setPositiveButton("Remover") { _, _ -> Store.remove(this, pos); refresh() }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
     private fun confirmClear() {
-        AlertDialog.Builder(this).setMessage("Apagar todas as entregas capturadas?")
+        if (items.isEmpty()) return
+        AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar as ${items.size} entregas capturadas.")
             .setPositiveButton("Apagar") { _, _ -> Store.clear(this); refresh() }
             .setNegativeButton("Cancelar", null).show()
     }
 
+    // ---------------- Excel ----------------
     private fun export() {
         val all = Store.all(this)
         if (all.isEmpty()) { Toast.makeText(this, "Nenhuma entrega capturada ainda", Toast.LENGTH_SHORT).show(); return }
@@ -141,7 +328,6 @@ class MainActivity : Activity() {
         val mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         val rows = Xlsx.rows(all)
         try {
-            // 1) salva em Downloads (para importar pelo Circuit)
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
@@ -150,7 +336,6 @@ class MainActivity : Activity() {
             contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)?.let { uri ->
                 contentResolver.openOutputStream(uri)?.use { Xlsx.write(it, rows) }
             }
-            // 2) cópia para compartilhar direto com o Circuit
             val dir = File(cacheDir, "export").apply { mkdirs() }
             val f = File(dir, name)
             f.outputStream().use { Xlsx.write(it, rows) }
