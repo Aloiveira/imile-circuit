@@ -11,8 +11,34 @@ object Xlsx {
         "Recipient Name", "Package Count", "Notes"
     )
 
-    fun rows(list: List<Delivery>): List<List<String>> = list.map {
-        listOf(it.line1, it.complement, it.city, it.state, "", "Brasil", it.name, it.count.coerceAtLeast(1).toString(), it.raw)
+    /** Clientes no mesmo endereço viram UMA parada, com a soma dos pacotes. */
+    fun stops(list: List<Delivery>): List<List<Delivery>> {
+        val groups = mutableListOf<MutableList<Delivery>>()
+        for (d in list) {
+            val g = groups.firstOrNull { Same.samePlace(it[0], d) }
+            if (g != null) g += d else groups += mutableListOf(d)
+        }
+        return groups
+    }
+
+    fun rows(list: List<Delivery>): List<List<String>> = stops(list).map { g ->
+        val first = g[0]
+        val packages = g.sumOf { it.count.coerceAtLeast(1) }
+        val comps = g.map { it.complement }.filter { it.isNotBlank() }.distinct()
+        val names = g.map { it.name }.filter { it.isNotBlank() }.distinct()
+        val notes = if (g.size == 1) first.raw
+            else g.joinToString(" | ") { d ->
+                val n = d.count.coerceAtLeast(1)
+                listOf(d.name.ifBlank { "?" }, d.complement).filter { it.isNotBlank() }.joinToString(" - ") + " ($n pac.)"
+            }
+        listOf(
+            first.line1,
+            if (comps.size == 1) comps[0] else "",
+            first.city, first.state, "", "Brasil",
+            names.joinToString(" / "),
+            packages.toString(),
+            notes
+        )
     }
 
     fun write(out: OutputStream, rows: List<List<String>>) {

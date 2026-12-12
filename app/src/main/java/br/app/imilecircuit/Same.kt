@@ -26,27 +26,38 @@ object Same {
         return 1.0 - prev[b.length].toDouble() / maxOf(a.length, b.length)
     }
 
-    fun delivery(a: Delivery, b: Delivery): Boolean {
-        val sa = letters(a.street); val sb = letters(b.street)
-        val street = ratio(sa, sb)
+    /** Nomes iguais apesar de erro de leitura ou de nome cortado ("santos" x "Valeria ... dos santos"). */
+    fun sameName(x: String, y: String): Boolean {
+        val a = letters(x); val b = letters(y)
+        if (a.isEmpty() || b.isEmpty()) return false
+        if (ratio(a, b) >= 0.72) return true
+        val (short, long) = if (a.length <= b.length) a to b else b to a
+        return short.length >= 4 && (long.startsWith(short) || long.endsWith(short))
+    }
+
+    /** Mesmo lugar: mesma rua (tolerando erro de leitura) e mesmo número. */
+    fun samePlace(a: Delivery, b: Delivery): Boolean {
         val na = digits(a.number); val nb = digits(b.number)
+        if (na != nb) return false
+        if (ratio(letters(a.street), letters(b.street)) < 0.7) return false
+        val ca = letters(a.city); val cb = letters(b.city)
+        return ca.isEmpty() || cb.isEmpty() || ratio(ca, cb) >= 0.7
+    }
 
-        // nomes diferentes de verdade = entregas diferentes (ex.: duas casas no mesmo número)
-        if (a.name.isNotBlank() && b.name.isNotBlank() && ratio(letters(a.name), letters(b.name)) < 0.6) return false
-
-        if (na.isNotEmpty() && nb.isNotEmpty()) {
-            if (na != nb) return false
-            return street >= 0.75
-        }
-        // sem número em uma das leituras: compara o endereço inteiro
-        return street >= 0.85 && ratio(letters(a.raw), letters(b.raw)) >= 0.7
+    /** Mesma ENTREGA (mesmo cliente no mesmo lugar). É a trava contra paradas repetidas. */
+    fun delivery(a: Delivery, b: Delivery): Boolean {
+        if (!samePlace(a, b)) return false
+        if (a.name.isNotBlank() && b.name.isNotBlank()) return sameName(a.name, b.name)
+        // leituras antigas sem nome: decide pelo complemento
+        val xa = letters(a.complement); val xb = letters(b.complement)
+        return xa.isEmpty() || xb.isEmpty() || ratio(xa, xb) >= 0.6
     }
 
     /** Junta duas leituras da mesma entrega, ficando com o que estiver mais completo. */
     fun merge(a: Delivery, b: Delivery): Delivery {
         fun pick(x: String, y: String) = if (x.isBlank()) y else x
         return a.copy(
-            name = pick(a.name, b.name),
+            name = if (b.name.length > a.name.length) b.name else a.name,   // fica com o nome mais completo
             number = pick(a.number, b.number),
             complement = pick(a.complement, b.complement),
             district = pick(a.district, b.district),

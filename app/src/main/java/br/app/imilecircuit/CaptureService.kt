@@ -263,9 +263,12 @@ class CaptureService : Service() {
         val bmp = if (full.width != width) Bitmap.createBitmap(full, 0, 0, width.coerceAtMost(full.width), full.height) else full
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { text ->
-                val lines = text.textBlocks.flatMap { b -> b.lines }.mapNotNull { l ->
-                    val r = l.boundingBox ?: return@mapNotNull null
-                    OcrLine(l.text, r.left, r.top, r.bottom, l.angle)
+                // palavra por palavra, com posição: o Parser monta as linhas pela posição na tela
+                val lines = text.textBlocks.flatMap { b -> b.lines }.flatMap { l ->
+                    l.elements.mapNotNull { e ->
+                        val r = e.boundingBox ?: return@mapNotNull null
+                        OcrLine(e.text, r.left, r.top, r.bottom, l.angle)
+                    }
                 }
                 val found = Parser.parse(lines)
                 val novas = Store.add(this, found)

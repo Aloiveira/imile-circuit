@@ -116,9 +116,9 @@ class MainActivity : Activity() {
             stats.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             return num
         }
-        statDeliveries = stat("entregas")
+        statDeliveries = stat("clientes")
         statPackages = stat("pacotes")
-        statHoods = stat("bairros")
+        statHoods = stat("paradas")
         h.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
         return h
     }
@@ -287,7 +287,7 @@ class MainActivity : Activity() {
         items = Store.all(this)
         statDeliveries.text = items.size.toString()
         statPackages.text = items.sumOf { it.count.coerceAtLeast(1) }.toString()
-        statHoods.text = items.map { norm(it.district) }.filter { it.isNotBlank() }.distinct().size.toString()
+        statHoods.text = Xlsx.stops(items).size.toString()
         countChip.text = items.size.toString()
         val on = CaptureService.running
         statusDot.background = rounded(if (on) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)

@@ -40,7 +40,7 @@ object Parser {
     private val nameLine = Regex("^(.+?)\\s*[(\\[{]\\s*([0-9lI|]{1,3})\\s*[)\\]}]\\s*\\S{0,2}$")
     private val countOnly = Regex("^[(\\[{]\\s*[0-9lI|]{1,3}\\s*[)\\]}]\\S{0,2}$")
     private fun toCount(s: String) = s.replace(Regex("[lI|]"), "1").toIntOrNull()?.takeIf { it in 1..999 } ?: 1
-    private val stop = Regex("^(LM\\b|D2D|SLA|Notas|Todos|Hor[aá]rio|Ordenar|Agrupar|Filtrar|\\S*\\d+[.,]\\d+\\s*km\\b)", RegexOption.IGNORE_CASE)
+    private val stop = Regex("^(LM\\b|D2D|SLA|Notas|No\\s*Task|Todos|Hor[aá]rio|Ordenar|Agrupar|Filtrar|\\S*\\d+[.,]\\d+\\s*km\\b)", RegexOption.IGNORE_CASE)
     private val streetStart = Regex(
         "^(rua|r\\.|av\\.?|avenida|travessa|tv\\.?|alameda|al\\.|estrada|estr\\.|rodovia|rod\\.|pra[cç]a|largo|viela|passagem|beco|vila|via|ladeira|caminho|servid[aã]o|conjunto|quadra)\\b",
         RegexOption.IGNORE_CASE
@@ -66,45 +66,63 @@ object Parser {
         return w.joinToString(" ")
     }
 
+    /**
+     * Lê os cards de entrega da tela. Recebe PALAVRAS (com posição) e monta as linhas pela
+     * posição na tela, sem confiar na ordem do OCR. Só aceita card COMPLETO:
+     *   nome (n)  →  1 a 3 linhas de endereço terminando em "Cidade,Estado"  →  linha de etiquetas (D2D/LM)
+     * Card cortado (no topo ou no fim da tela) é ignorado: será lido inteiro na próxima captura.
+     */
     fun parse(raw: List<OcrLine>): List<Delivery> {
-        val lines = raw
-            .filter { kotlin.math.abs(it.angle) < 8f } // a marca-d'água é inclinada
-            .map { it.copy(text = clean(it.text)) }
-            .filter { it.text.length > 1 }
-            .sortedBy { it.top }
-            .let { mergeCountFragments(it) }
+        val words = raw
+            .filter { kotlin.math.abs(it.angle) < 8f }                 // marca-d'água é inclinada
+            .filter { it.text.isNotBlank() && !watermark.matches(it.text.trim(',', '.')) }
+        if (words.isEmpty()) return emptyList()
+
+        // altura típica de uma palavra, para agrupar em linhas
+        val hs = words.map { it.bottom - it.top }.sorted()
+        val h = hs[hs.size / 2].coerceAtLeast(8)
+        val rows = mutableListOf<MutableList<OcrLine>>()
+        for (w in words.sortedBy { (it.top + it.bottom) / 2 }) {
+            val c = (w.top + w.bottom) / 2.0
+            val r = rows.lastOrNull()
+            if (r != null && kotlin.math.abs(c - r.map { (it.top + it.bottom) / 2.0 }.average()) < h * 0.55) r += w
+            else rows += mutableListOf(w)
+        }
+        val lines = rows.map { r ->
+            val s = r.sortedBy { it.left }
+            OcrLine(clean(s.joinToString(" ") { it.text }), s.minOf { it.left }, s.minOf { it.top }, s.maxOf { it.bottom }, 0f)
+        }.filter { it.text.length > 1 }
 
         val out = mutableListOf<Delivery>()
+        var lastEnd = -1
         var i = 0
         while (i < lines.size) {
-            val l = lines[i]
-            val nm = nameLine.find(l.text)?.takeUnless { notName.containsMatchIn(l.text) }
-            val isStreet = streetStart.containsMatchIn(l.text)
-            if (nm == null && !isStreet) { i++; continue }
-
-            // card: [nome (n)] + linhas de endereço até "LM / D2D / SLA / Notas"
-            val name = nm?.groupValues?.get(1)?.trim() ?: ""
-            // 0 = quantidade não vista nesta tela (card sem o nome visível)
-            val count = nm?.groupValues?.get(2)?.let { toCount(it) } ?: 0
-            var j = if (nm != null) i + 1 else i
-            val addr = StringBuilder()
+            val nm = nameLine.find(lines[i].text)?.takeUnless { notName.containsMatchIn(lines[i].text) }
+            if (nm == null) { i++; continue }
+            var name = nm.groupValues[1].trim()
+            val count = toCount(nm.groupValues[2])
+            // nome longo quebrado em 2 linhas: "Valeria Fhantyny rodrigues dos" / "santos (1)"
+            if (i - 1 > lastEnd) {
+                val prev = lines[i - 1]
+                if (lines[i].top - prev.bottom < h * 0.9 && !stop.containsMatchIn(prev.text) && !prev.text.contains(',') && prev.text.none { it.isDigit() || it == ':' })
+                    name = prev.text + " " + name
+            }
+            val addr = mutableListOf<String>()
+            var j = i + 1
             var closed = false
-            while (j < lines.size) {
+            while (j < lines.size && addr.size <= 3) {
                 val t = lines[j].text
                 if (stop.containsMatchIn(t)) { closed = true; break }
-                if (j > i + 1 && nameLine.containsMatchIn(t)) { closed = true; break }
-                if (addr.isNotEmpty()) addr.append(' ')
-                addr.append(t)
-                j++
-                if (addr.length > 300) break
+                if (nameLine.containsMatchIn(t)) break
+                addr += t; j++
             }
-            // endereço cortado no fim da tela: ignora, será lido na próxima captura
-            if (closed && addr.isNotBlank()) {
-                splitAddress(addr.toString(), name, count)?.let { out += it }
-            }
-            i = maxOf(j, i + 1)
+            if (closed && addr.size in 1..3) {
+                splitAddress(addr.joinToString(" "), name, count, strict = true)?.let { out += it }
+                lastEnd = j
+                i = j + 1
+            } else i++
         }
-        return out.distinctBy { it.key }
+        return out
     }
 
     /** "(1)" em vermelho pode vir como linha separada, na mesma altura do nome: junta no nome. */
@@ -121,7 +139,7 @@ object Parser {
         return res
     }
 
-    fun splitAddress(full: String, name: String, count: Int): Delivery? {
+    fun splitAddress(full: String, name: String, count: Int, strict: Boolean = false): Delivery? {
         val s = full.replace(Regex("\\s*,\\s*"), ",").replace(Regex("\\s+"), " ").trim(',', ' ')
         val parts = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return null
@@ -144,6 +162,8 @@ object Parser {
         val number = m?.groupValues?.get(2)?.uppercase()?.let { if (it.startsWith("S")) "S/N" else it } ?: ""
         val comp = m?.groupValues?.get(3)?.trim(' ', ',', '-') ?: ""
         if (street.length < 3) return null
+        // endereço completo termina em "Cidade,Estado": se não, foi cortado — não aceita
+        if (strict && (state.isBlank() || city.isBlank())) return null
         return Delivery(name, street, number, comp, district, city, state, count,
             listOf(first, district, city, state).filter { it.isNotBlank() }.joinToString(", "))
     }
