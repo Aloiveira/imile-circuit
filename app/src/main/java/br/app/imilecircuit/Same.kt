@@ -52,7 +52,7 @@ object Same {
             district = pick(a.district, b.district),
             city = pick(a.city, b.city),
             state = pick(a.state, b.state),
-            count = maxOf(a.count, b.count)
+            count = if (b.count > 0) b.count else a.count  // o iMile atualiza o número: vale a leitura mais recente
         )
     }
 }

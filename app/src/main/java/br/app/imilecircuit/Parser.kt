@@ -36,7 +36,10 @@ object Parser {
     // marca-d'água do iMile: "D21052744401", "v2.3.33", "2026-12-12" (e pedaços disso)
     private val watermark = Regex("^(D?\\d{5,}|v?\\d+\\.\\d+(\\.\\d+)?|\\d{2,4}-\\d{1,2}(-\\d{1,2})?)$", RegexOption.IGNORE_CASE)
     private val notName = Regex("^(todos|pendente|entregue|conclu|falh)", RegexOption.IGNORE_CASE)
-    private val nameLine = Regex("^(.+?)\\s*[(\\[{]\\s*(\\d{1,3})\\s*[)\\]}]\\s*\\S{0,2}$")
+    // o número vermelho ao lado do nome = quantidade de pacotes. O OCR às vezes lê "1" como l, I ou |
+    private val nameLine = Regex("^(.+?)\\s*[(\\[{]\\s*([0-9lI|]{1,3})\\s*[)\\]}]\\s*\\S{0,2}$")
+    private val countOnly = Regex("^[(\\[{]\\s*[0-9lI|]{1,3}\\s*[)\\]}]\\S{0,2}$")
+    private fun toCount(s: String) = s.replace(Regex("[lI|]"), "1").toIntOrNull()?.takeIf { it in 1..999 } ?: 1
     private val stop = Regex("^(LM\\b|D2D|SLA|Notas|Todos|Hor[aá]rio|Ordenar|Agrupar|Filtrar|\\S*\\d+[.,]\\d+\\s*km\\b)", RegexOption.IGNORE_CASE)
     private val streetStart = Regex(
         "^(rua|r\\.|av\\.?|avenida|travessa|tv\\.?|alameda|al\\.|estrada|estr\\.|rodovia|rod\\.|pra[cç]a|largo|viela|passagem|beco|vila|via|ladeira|caminho|servid[aã]o|conjunto|quadra)\\b",
@@ -69,6 +72,7 @@ object Parser {
             .map { it.copy(text = clean(it.text)) }
             .filter { it.text.length > 1 }
             .sortedBy { it.top }
+            .let { mergeCountFragments(it) }
 
         val out = mutableListOf<Delivery>()
         var i = 0
@@ -80,7 +84,8 @@ object Parser {
 
             // card: [nome (n)] + linhas de endereço até "LM / D2D / SLA / Notas"
             val name = nm?.groupValues?.get(1)?.trim() ?: ""
-            val count = nm?.groupValues?.get(2)?.toIntOrNull() ?: 1
+            // 0 = quantidade não vista nesta tela (card sem o nome visível)
+            val count = nm?.groupValues?.get(2)?.let { toCount(it) } ?: 0
             var j = if (nm != null) i + 1 else i
             val addr = StringBuilder()
             var closed = false
@@ -100,6 +105,20 @@ object Parser {
             i = maxOf(j, i + 1)
         }
         return out.distinctBy { it.key }
+    }
+
+    /** "(1)" em vermelho pode vir como linha separada, na mesma altura do nome: junta no nome. */
+    private fun mergeCountFragments(ls: List<OcrLine>): List<OcrLine> {
+        val res = ls.toMutableList()
+        val frags = res.filter { countOnly.matches(it.text) }
+        for (f in frags) {
+            val mid = (f.top + f.bottom) / 2
+            val owner = res.filter { it !== f && !countOnly.matches(it.text) && mid in it.top..it.bottom && it.left < f.left }
+                .maxByOrNull { it.left } ?: continue
+            res[res.indexOf(owner)] = owner.copy(text = owner.text + " " + f.text)
+            res.remove(f)
+        }
+        return res
     }
 
     fun splitAddress(full: String, name: String, count: Int): Delivery? {

@@ -12,7 +12,7 @@ object Xlsx {
     )
 
     fun rows(list: List<Delivery>): List<List<String>> = list.map {
-        listOf(it.line1, it.complement, it.city, it.state, "", "Brasil", it.name, it.count.toString(), it.raw)
+        listOf(it.line1, it.complement, it.city, it.state, "", "Brasil", it.name, it.count.coerceAtLeast(1).toString(), it.raw)
     }
 
     fun write(out: OutputStream, rows: List<List<String>>) {

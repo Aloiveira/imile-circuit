@@ -158,7 +158,7 @@ class MainActivity : Activity() {
         }
         sec.addView(countChip)
         box.addView(sec, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(26) })
-        box.addView(label("Toque no × para tirar uma entrega da lista.", 12f, C.mute).apply { setPadding(0, dp(6), 0, dp(4)) })
+        box.addView(label("O número vermelho é a quantidade de pacotes, igual no iMile. Toque no × para remover.", 12f, C.mute).apply { setPadding(0, dp(6), 0, dp(4)) })
         return box
     }
 
@@ -215,47 +215,69 @@ class MainActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val d = items[position]
-            val wrap = FrameLayout(this@MainActivity).apply {
+            val ctx = this@MainActivity
+            val wrap = FrameLayout(ctx).apply {
                 layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                setPadding(dp(16), dp(5), dp(16), dp(5))
+                setPadding(dp(16), dp(6), dp(16), dp(6))
             }
-            val card = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(14), dp(8), dp(14))
-                background = rounded(Color.WHITE, 18); lift(1)
+            // card com faixa colorida à esquerda
+            val card = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = rounded(Color.WHITE, 20); lift(1.5); clipToOutline = true
             }
-            card.addView(label("${position + 1}", 14f, C.primary, true).apply {
-                gravity = Gravity.CENTER; background = rounded(C.soft, 12)
-            }, LinearLayout.LayoutParams(dp(38), dp(38)))
+            card.addView(View(ctx).apply { background = gradient(C.primary, Color.parseColor("#5B3BFF"), orientation = GradientDrawable.Orientation.TOP_BOTTOM) },
+                LinearLayout.LayoutParams(dp(5), ViewGroup.LayoutParams.MATCH_PARENT))
+            val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(14), dp(6), dp(14)) }
 
-            val mid = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(6), 0) }
+            // linha 1: nº da parada · nome · (pacotes em vermelho) · ×
+            val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(label("${position + 1}", 12f, C.primary, true).apply {
+                gravity = Gravity.CENTER; background = rounded(C.soft, 99)
+            }, LinearLayout.LayoutParams(dp(26), dp(26)))
+            top.addView(label(d.name.ifBlank { "Destinatário não lido" }, 16f, if (d.name.isBlank()) C.mute else C.ink, true).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(10), 0, dp(8), 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val n = d.count.coerceAtLeast(1)
+            val red = Color.parseColor("#D92D20")
+            top.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = rounded(Color.parseColor("#FDECEC"), 99); setPadding(dp(8), dp(4), dp(10), dp(4))
+                addView(icon(R.drawable.ic_box, red, 14))
+                addView(label(if (n == 1) "1 pacote" else "$n pacotes", 12f, red, true).apply { setPadding(dp(5), 0, 0, 0) })
+                contentDescription = "$n pacotes"
+            })
+            top.addView(FrameLayout(ctx).apply {
+                background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(30, 229, 72, 77))
+                isClickable = true; contentDescription = "Remover"
+                addView(icon(R.drawable.ic_close, Color.parseColor("#A3A8C3"), 16), FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+                setOnClickListener { confirmRemove(position, d.line1) }
+            }, LinearLayout.LayoutParams(dp(36), dp(36)))
+            body.addView(top)
+
+            // linha 2: endereço
             val street = buildString {
                 append(d.street); if (d.number.isNotBlank()) append(", ").append(d.number)
                 if (d.complement.isNotBlank()) append(" · ").append(d.complement)
             }
-            mid.addView(label(street, 15f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f) })
-            val place = listOf(d.district, listOf(d.city, d.state).filter { it.isNotBlank() }.joinToString("/")).filter { it.isNotBlank() }.joinToString(" · ")
-            if (place.isNotBlank()) mid.addView(label(place, 13f, C.mute).apply { setPadding(0, dp(5), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-            if (d.name.isNotBlank() || d.count > 1) {
-                val r = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
-                if (d.name.isNotBlank()) {
-                    r.addView(icon(R.drawable.ic_person, C.mute, 15))
-                    r.addView(label(d.name, 13f, C.ink).apply { setPadding(dp(5), 0, dp(10), 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
-                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                }
-                if (d.count > 1) r.addView(label("${d.count} pacotes", 12f, Color.parseColor("#B45309"), true).apply {
-                    background = rounded(Color.parseColor("#FFF1E3"), 99); setPadding(dp(9), dp(4), dp(9), dp(4))
-                })
-                mid.addView(r)
-            }
-            card.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val addr = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), dp(8), 0) }
+            addr.addView(icon(R.drawable.ic_pin, C.accent, 17).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(1) })
+            addr.addView(label(street, 15f, C.ink).apply {
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f); setPadding(dp(8), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            body.addView(addr)
 
-            card.addView(FrameLayout(this@MainActivity).apply {
-                background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(30, 229, 72, 77))
-                isClickable = true; contentDescription = "Remover"
-                addView(icon(R.drawable.ic_close, Color.parseColor("#A3A8C3"), 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-                setOnClickListener { confirmRemove(position, street) }
-            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            // linha 3: bairro e cidade como etiquetas
+            val tags = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(25), dp(10), 0, 0) }
+            fun tag(t: String) = label(t, 12f, C.mute, true).apply {
+                background = rounded(C.bg, 99); setPadding(dp(9), dp(4), dp(9), dp(4)); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            }
+            if (d.district.isNotBlank()) tags.addView(tag(d.district).apply { maxWidth = dp(190) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+            val city = listOf(d.city, d.state).filter { it.isNotBlank() }.joinToString("/")
+            if (city.isNotBlank()) tags.addView(tag(city))
+            if (tags.childCount > 0) body.addView(tags)
+
+            card.addView(body, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             wrap.addView(card)
             return wrap
         }
@@ -264,7 +286,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         items = Store.all(this)
         statDeliveries.text = items.size.toString()
-        statPackages.text = items.sumOf { it.count }.toString()
+        statPackages.text = items.sumOf { it.count.coerceAtLeast(1) }.toString()
         statHoods.text = items.map { norm(it.district) }.filter { it.isNotBlank() }.distinct().size.toString()
         countChip.text = items.size.toString()
         val on = CaptureService.running
