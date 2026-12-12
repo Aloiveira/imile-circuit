@@ -86,7 +86,7 @@ class CaptureService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n: Notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_scan)
-            .setContentTitle("iMile → Circuit capturando")
+            .setContentTitle("PackRota capturando")
             .setContentText("Use o botão flutuante sobre o iMile")
             .setContentIntent(open)
             .setOngoing(true)

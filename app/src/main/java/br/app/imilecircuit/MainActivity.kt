@@ -90,7 +90,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        titles.addView(label("iMile → Circuit", 22f, Color.WHITE, true))
+        titles.addView(label("PackRota", 24f, Color.WHITE, true))
         titles.addView(label("Endereços do iMile direto na sua rota", 13f, Color.argb(190, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
         top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         h.addView(top)
@@ -310,7 +310,7 @@ class MainActivity : Activity() {
         if (!Settings.canDrawOverlays(this)) {
             AlertDialog.Builder(this)
                 .setTitle("Permitir botão flutuante")
-                .setMessage("Para a bolha de captura aparecer sobre o iMile, ative \"Sobrepor a outros apps\" para o iMile → Circuit e volte aqui.")
+                .setMessage("Para a bolha de captura aparecer sobre o iMile, ative \"Sobrepor a outros apps\" para o PackRota e volte aqui.")
                 .setPositiveButton("Abrir configurações") { _, _ ->
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 }

@@ -1,17 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- rota -->
-    <path android:strokeColor="#B3FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round" android:fillColor="#00000000"
-        android:pathData="M38,71 C50,71 46,57 57,57 C66,57 68,54 70,50"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M45,71m-2.2,0a2.2,2.2 0,1 1,4.4 0a2.2,2.2 0,1 1,-4.4 0"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M58,57m-2.2,0a2.2,2.2 0,1 1,4.4 0a2.2,2.2 0,1 1,-4.4 0"/>
-    <!-- pacote -->
-    <path android:fillColor="#FFFFFFFF" android:pathData="M28,64.5 L35.5,61 L43,64.5 L43,74 L35.5,77.5 L28,74 Z"/>
-    <path android:fillColor="#FFC9D2FF" android:pathData="M28,64.5 L35.5,68 L35.5,77.5 L28,74 Z"/>
-    <path android:fillColor="#FFFF8A2A" android:pathData="M31.5,62.8 L39,66.3 L39,69 L37.2,68.2 L37.2,66.9 L31.5,64.2 Z"/>
-    <!-- pin de entrega -->
-    <group android:translateX="51" android:translateY="13" android:scaleX="1.75" android:scaleY="1.75">
-        <path android:fillColor="#FFFF8A2A" android:pathData="M12,2C8.13,2 5,5.13 5,9c0,5.25 7,13 7,13s7,-7.75 7,-13c0,-3.87 -3.13,-7 -7,-7z"/>
-        <path android:fillColor="#FFFFFFFF" android:pathData="M12,9m-2.8,0a2.8,2.8 0,1 1,5.6 0a2.8,2.8 0,1 1,-5.6 0"/>
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9" android:translateX="2">
+        <!-- caixa -->
+        <group android:translateX="6">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M54,34 L72,43 L72,63 L54,72 L36,63 L36,43 Z"/>
+            <path android:fillColor="#FFFFE2CC" android:pathData="M36,43 L54,52 L54,72 L36,63 Z"/>
+            <path android:fillColor="#FFFFF4EC" android:pathData="M54,52 L72,43 L72,63 L54,72 Z"/>
+            <path android:fillColor="#D9E9461A" android:pathData="M45,38.5 L63,47.5 L63,53 L59,51 L59,49.5 L41,40.5 Z"/>
+        </group>
+        <!-- linhas de velocidade -->
+        <path android:strokeColor="#E6FFFFFF" android:strokeWidth="3.2" android:strokeLineCap="round" android:pathData="M26,48 L36,48"/>
+        <path android:strokeColor="#E6FFFFFF" android:strokeWidth="3.2" android:strokeLineCap="round" android:pathData="M22,56 L36,56"/>
+        <path android:strokeColor="#E6FFFFFF" android:strokeWidth="3.2" android:strokeLineCap="round" android:pathData="M28,64 L38,64"/>
     </group>
 </vector>

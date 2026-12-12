@@ -1,10 +1,10 @@
-# iMile → Circuit
+# PackRota
 
 App Android que captura a tela do app de entregas iMile, lê os endereços no próprio celular (ML Kit, sem internet) e gera uma planilha Excel pronta para importar no Circuit (Spoke).
 
 ## Como gerar o APK
 Ao enviar este projeto para um repositório no GitHub, a ação **Gerar APK** compila sozinha.
-O arquivo `imile-circuit.apk` aparece em **Releases** do repositório.
+O arquivo `packrota.apk` aparece em **Releases** do repositório.
 
 ## Como usar
 1. Instale o APK (permita "instalar apps desconhecidos").
