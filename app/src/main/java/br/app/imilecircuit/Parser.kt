@@ -38,6 +38,9 @@ object Parser {
     private val notName = Regex("^(todos|pendente|entregue|conclu|falh)", RegexOption.IGNORE_CASE)
     // o número vermelho ao lado do nome = quantidade de pacotes. O OCR às vezes lê "1" como l, I ou |
     private val nameLine = Regex("^(.+?)\\s*[(\\[{]\\s*([0-9lI|]{1,3})\\s*[)\\]}]\\s*\\S{0,2}$")
+    // "(1" ou "1)" quando o OCR perde um dos parênteses
+    private val nameLoose = Regex("^([^\\d,]+?)\\s*(?:[(\\[{]\\s*(\\d{1,3})|(?<=\\s)(\\d{1,3})\\s*[)\\]}])\\s*\\S{0,2}$")
+    private val countMark = Regex("[(\\[{]\\s*\\d{1,3}\\s*[)\\]}]")
     private val countOnly = Regex("^[(\\[{]\\s*[0-9lI|]{1,3}\\s*[)\\]}]\\S{0,2}$")
     private fun toCount(s: String) = s.replace(Regex("[lI|]"), "1").toIntOrNull()?.takeIf { it in 1..999 } ?: 1
     private val stop = Regex("^(LM\\b|D2D|SLA|Notas|No\\s*Task|Todos|Hor[aá]rio|Ordenar|Agrupar|Filtrar|\\S*\\d+[.,]\\d+\\s*km\\b)", RegexOption.IGNORE_CASE)
@@ -97,32 +100,53 @@ object Parser {
         var lastEnd = -1
         var i = 0
         while (i < lines.size) {
-            val nm = nameLine.find(lines[i].text)?.takeUnless { notName.containsMatchIn(lines[i].text) }
-            if (nm == null) { i++; continue }
-            var name = nm.groupValues[1].trim()
-            val count = toCount(nm.groupValues[2])
+            val head = nameOf(lines[i].text)
+            // card sem nome visível (cortado no topo): só aceita se a linha começa como rua ("Rua", "Av", "Travessa"...)
+            val nameless = head == null && streetStart.containsMatchIn(lines[i].text)
+            if (head == null && !nameless) { i++; continue }
+            var name = head?.first ?: ""
+            val count = head?.second ?: 0
             // nome longo quebrado em 2 linhas: "Valeria Fhantyny rodrigues dos" / "santos (1)"
-            if (i - 1 > lastEnd) {
+            if (head != null && i - 1 > lastEnd) {
                 val prev = lines[i - 1]
-                if (lines[i].top - prev.bottom < h * 0.9 && !stop.containsMatchIn(prev.text) && !prev.text.contains(',') && prev.text.none { it.isDigit() || it == ':' })
+                if (lines[i].top - prev.bottom < h * 0.9 && nameOf(prev.text)?.second == 0)
                     name = prev.text + " " + name
             }
             val addr = mutableListOf<String>()
-            var j = i + 1
-            var closed = false
+            var j = if (nameless) i else i + 1
+            // o card termina na etiqueta (D2D/LM), no próximo nome ou no fim da tela
             while (j < lines.size && addr.size <= 3) {
                 val t = lines[j].text
-                if (stop.containsMatchIn(t)) { closed = true; break }
-                if (nameLine.containsMatchIn(t)) break
+                if (stop.containsMatchIn(t)) break
+                val n = nameOf(t)
+                if (n != null && (n.second > 0 || addr.isNotEmpty())) break     // começou outro nome
+                if (countMark.containsMatchIn(t)) { addr.clear(); break }        // "(1)" no meio = linha de nome, não endereço
                 addr += t; j++
             }
-            if (closed && addr.size in 1..3) {
-                splitAddress(addr.joinToString(" "), name, count, strict = true)?.let { out += it }
-                lastEnd = j
-                i = j + 1
+            // trava: o endereço precisa estar inteiro (terminar em "Cidade,Estado"), senão foi cortado
+            val d = if (addr.size in 1..3) splitAddress(addr.joinToString(" "), name, count, strict = true) else null
+            if (d != null) {
+                out += d
+                lastEnd = j - 1
+                i = j
             } else i++
         }
         return out
+    }
+
+    private val headerWords = Regex("^(total|m[aã]o sobre|pedido|filtrar|ordenar|agrupar|todos|hor[aá]rio|sla|notas|no task|d2d|lm)\\b", RegexOption.IGNORE_CASE)
+
+    /**
+     * Linha de nome: "María de Fátima Barbosa de Souza (1)" -> (nome, 1).
+     * O número vermelho pode faltar na leitura -> (nome, 0) se a linha parece um nome (só letras, sem vírgula).
+     */
+    private fun nameOf(t: String): Pair<String, Int>? {
+        if (notName.containsMatchIn(t) || headerWords.containsMatchIn(t)) return null
+        nameLine.find(t)?.let { return it.groupValues[1].trim() to toCount(it.groupValues[2]) }
+        nameLoose.find(t)?.let { return it.groupValues[1].trim() to toCount(it.groupValues[2].ifEmpty { it.groupValues[3] }) }
+        val letters = t.count { it.isLetter() }
+        if (letters >= 3 && t.none { it.isDigit() || it == ',' || it == ':' } && t.length <= 60) return t.trim() to 0
+        return null
     }
 
     /** "(1)" em vermelho pode vir como linha separada, na mesma altura do nome: junta no nome. */

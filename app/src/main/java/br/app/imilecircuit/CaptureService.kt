@@ -233,33 +233,38 @@ class CaptureService : Service() {
     }
 
     // ---------- captura + leitura ----------
+    /**
+     * Esconde a bolha por um instante antes de tirar a "foto" da tela,
+     * para ela não cobrir o número vermelho nem o fim dos endereços.
+     */
     private fun capture(manual: Boolean) {
         if (busy) return
-        val img = reader?.acquireLatestImage()
-        if (img == null) {
-            if (manual) say("Tela ainda não pronta")
-            return
-        }
         busy = true
         bubble?.busy = true
+        overlay?.alpha = 0f
+        reader?.acquireLatestImage()?.close()      // descarta o quadro antigo, que ainda tem a bolha
+        main.postDelayed({ grab(manual, retry = true) }, 220)
+    }
+
+    private fun grab(manual: Boolean, retry: Boolean) {
+        val img = reader?.acquireLatestImage()
+        if (img == null && retry) { main.postDelayed({ grab(manual, retry = false) }, 200); return }
+        overlay?.alpha = 1f
         if (manual) bubble?.flash()
+        if (img == null) {
+            busy = false; bubble?.busy = false
+            if (manual) say("Tela ainda não pronta, toque de novo")
+            return
+        }
         val full: Bitmap = try {
             val plane = img.planes[0]
             val rowPad = plane.rowStride - plane.pixelStride * img.width
             Bitmap.createBitmap(img.width + rowPad / plane.pixelStride, img.height, Bitmap.Config.ARGB_8888)
                 .also { it.copyPixelsFromBuffer(plane.buffer) }
         } catch (e: Exception) {
-            busy = false; img.close(); return
+            busy = false; bubble?.busy = false; img.close(); return
         }
         img.close()
-        // não ler a área do próprio botão flutuante
-        val ov = overlay
-        if (ov != null && ov.isAttachedToWindow) {
-            val loc = IntArray(2); ov.getLocationOnScreen(loc)
-            android.graphics.Canvas(full).drawRect(
-                loc[0].toFloat(), loc[1].toFloat(), (loc[0] + ov.width).toFloat(), (loc[1] + ov.height).toFloat(),
-                android.graphics.Paint().apply { color = Color.WHITE })
-        }
         val bmp = if (full.width != width) Bitmap.createBitmap(full, 0, 0, width.coerceAtMost(full.width), full.height) else full
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { text ->
