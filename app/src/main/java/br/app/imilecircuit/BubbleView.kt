@@ -96,7 +96,7 @@ class BubbleView(ctx: Context) : View(ctx) {
         icon.draw(c)
         // contador
         if (count > 0) {
-            val txt = if (count > 99) "99+" else count.toString()
+            val txt = count.toString()   // sem limite: mostra 245, 1.000...
             textP.textSize = 11.5f * d
             val bw = maxOf(20 * d, textP.measureText(txt) + 12 * d); val bh = 20 * d
             val bx = cx + r * 0.62f; val by = cy - r * 0.72f

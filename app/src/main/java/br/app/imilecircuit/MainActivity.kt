@@ -164,12 +164,69 @@ class MainActivity : Activity() {
 
     private fun renderMainButton() {
         actionHolder.removeAllViews()
-        val btn = if (CaptureService.running)
-            pill("Parar captura", R.drawable.ic_stop, rounded(Color.WHITE, 16, C.danger, 2), C.danger) { start() }
-        else
-            pill("Iniciar captura", R.drawable.ic_scan, gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { start() }
-                .apply { lift(6); minimumHeight = dp(60) }
-        actionHolder.addView(btn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val full = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val direct = ReaderService.isEnabled(this)
+        val mainGrad = gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+
+        if (direct) {
+            // modo recomendado: leitura direta
+            col.addView(pill("Abrir app de entregas", R.drawable.ic_scan, mainGrad, Color.WHITE) { openDeliveryApp(askIfUnknown = true) }
+                .apply { lift(6); minimumHeight = dp(60) }, full)
+            col.addView(label("Leitura direta ativa ✓  Dentro do app de entregas, toque na bolha para ler a lista inteira — ela rola sozinha.", 13f, C.ok, true)
+                .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
+            val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, 0) }
+            links.addView(link(if (CaptureService.running) "Parar gravação de tela" else "Usar gravação de tela") { start() })
+            links.addView(link("Copiar diagnóstico") { copyDiagnostic() })
+            col.addView(links)
+        } else {
+            col.addView(pill("Ativar leitura direta", R.drawable.ic_check, rounded(C.ok, 16), Color.WHITE) { explainDirect() }
+                .apply { lift(4); minimumHeight = dp(58) }, full)
+            col.addView(label("Recomendado: lê o texto do app de entregas e rola a lista sozinho, sem gravar a tela.", 13f, C.mute)
+                .apply { setPadding(dp(4), dp(8), dp(4), dp(12)); setLineSpacing(0f, 1.2f) })
+            val btn = if (CaptureService.running)
+                pill("Parar captura", R.drawable.ic_stop, rounded(Color.WHITE, 16, C.danger, 2), C.danger) { start() }
+            else
+                pill("Usar gravação de tela", R.drawable.ic_scan, mainGrad, Color.WHITE) { start() }.apply { lift(6); minimumHeight = dp(56) }
+            col.addView(btn, full)
+        }
+        actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun link(text: String, onClick: () -> Unit) = label(text, 14f, C.primary, true).apply {
+        setPadding(dp(4), dp(10), dp(16), dp(10)); isClickable = true; setOnClickListener { onClick() }
+    }
+
+    /** Passo a passo para ligar a leitura direta (acessibilidade). */
+    private fun explainDirect() {
+        val restricted = Build.VERSION.SDK_INT >= 33
+        val msg = buildString {
+            append("O PackRota vai ler o texto da lista do seu app de entregas, como um leitor de tela.\n\n")
+            if (restricted) {
+                append("1. Como o app não veio da Play Store, o Android bloqueia isso no começo. Abra: Configurações → Apps → PackRota → menu ⋮ (canto de cima) → \"Permitir configurações restritas\".\n\n")
+                append("2. Depois, em Acessibilidade → Apps instalados → \"PackRota – leitura de entregas\" → ativar.\n\n")
+            } else {
+                append("Em Acessibilidade → Apps instalados → \"PackRota – leitura de entregas\" → ativar.\n\n")
+            }
+            append("O Android vai mostrar um aviso forte — é padrão para esse tipo de recurso.")
+        }
+        val b = AlertDialog.Builder(this).setTitle("Ativar leitura direta").setMessage(msg)
+            .setPositiveButton("Abrir Acessibilidade") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            .setNegativeButton("Agora não", null)
+        if (restricted) b.setNeutralButton("Abrir info do app") { _, _ ->
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        b.show()
+    }
+
+    private fun copyDiagnostic() {
+        val dump = ReaderService.lastDump
+        if (dump.isBlank()) {
+            Toast.makeText(this, "Abra a lista no app de entregas primeiro, depois volte aqui", Toast.LENGTH_LONG).show(); return
+        }
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("diagnóstico PackRota", dump.take(20000)))
+        Toast.makeText(this, "Diagnóstico copiado. Cole na conversa com o Claude.", Toast.LENGTH_LONG).show()
     }
 
     // ---------------- estado vazio ----------------
@@ -188,9 +245,9 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(60), dp(60)))
         card.addView(label("Nenhuma entrega ainda", 17f, C.ink, true).apply { setPadding(0, dp(14), 0, dp(14)) })
         val steps = listOf(
-            "Toque em Iniciar captura e permita gravar a tela inteira.",
-            "Abra a lista de entregas no iMile.",
-            "Toque na bolha para capturar, ou ligue o Auto e role devagar.",
+            "Toque em Ativar leitura direta (só na primeira vez).",
+            "Toque em Abrir app de entregas e vá para a lista.",
+            "Toque na bolha laranja: o PackRota rola a lista e lê tudo sozinho.",
             "Volte aqui e toque em Gerar Excel."
         )
         steps.forEachIndexed { i, s ->
@@ -290,8 +347,9 @@ class MainActivity : Activity() {
         statHoods.text = Xlsx.stops(items).size.toString()
         countChip.text = items.size.toString()
         val on = CaptureService.running
-        statusDot.background = rounded(if (on) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
-        statusText.text = if (on) "Capturando — abra o iMile" else "Captura desligada"
+        statusDot.background = rounded(if (on || ReaderService.isEnabled(this)) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
+        val direct = ReaderService.isEnabled(this)
+        statusText.text = when { direct -> "Leitura direta ativa"; on -> "Capturando — abra o iMile"; else -> "Leitura desligada" }
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
         appLine.text = android.text.Html.fromHtml(

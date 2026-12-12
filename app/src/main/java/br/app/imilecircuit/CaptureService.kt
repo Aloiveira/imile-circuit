@@ -209,7 +209,7 @@ class CaptureService : Service() {
     }
 
     private fun updateStatus() {
-        bubble?.count = Store.all(this).size
+        bubble?.count = Store.all(this).sumOf { it.count.coerceAtLeast(1) }   // pacotes lidos
     }
 
     private fun toggleAuto() {
