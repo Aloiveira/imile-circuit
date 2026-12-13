@@ -74,17 +74,25 @@ class ReaderService : AccessibilityService() {
     private var deliveryPkg: String? = null
 
     // estado da leitura
-    private var busy = false
-    private var scanning = false
+    // todo o trabalho pesado roda numa linha separada: a bolha nunca trava
+    private val workerThread = android.os.HandlerThread("packrota-leitor").apply { start() }
+    private val worker = Handler(workerThread.looper)
+    @Volatile private var busy = false
+    @Volatile private var scanning = false
     private var steps = 0
     private var sameCount = 0
     private var lastSig = ""
     private var scanNew = 0
-    private var total: Int? = null
-    private var lastMoveAt = 0L
+    private var actionScrollWorks = false
+    @Volatile private var total: Int? = null
+    @Volatile private var lastScrollAt = 0L
     private val passive = Runnable {
-        if (!scanning && overlay != null) capture(allowOcr = false) { n -> if (n > 0) { bubble?.flash(); say("+$n " + if (n == 1) "entrega" else "entregas") } }
+        if (!scanning && overlay != null) capture(allowOcr = false) { n ->
+            if (n > 0) ui { bubble?.flash(); say("+$n " + if (n == 1) "entrega" else "entregas") }
+        }
     }
+
+    private fun ui(block: () -> Unit) { main.post(block) }
 
     // bolha
     private var overlay: View? = null
@@ -103,17 +111,16 @@ class ReaderService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null) return
         val pkg = e.packageName?.toString() ?: return
-        deliveryPkg = prefsPkg() ?: deliveryPkg
-        val target = deliveryPkg ?: return
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            deliveryPkg = prefsPkg() ?: deliveryPkg
             main.removeCallbacks(visibility); main.postDelayed(visibility, 450)
         }
-        if (pkg == target) {
-            if (overlay == null) { main.removeCallbacks(visibility); main.postDelayed(visibility, 150) }
-            if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-                lastMoveAt = SystemClock.uptimeMillis()
-                if (!scanning) { main.removeCallbacks(passive); main.postDelayed(passive, 600) }
-            }
+        val target = deliveryPkg ?: return
+        if (pkg != target) return
+        if (overlay == null) { main.removeCallbacks(visibility); main.postDelayed(visibility, 150) }
+        if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) lastScrollAt = SystemClock.uptimeMillis()
+        if (!scanning && (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+            worker.removeCallbacks(passive); worker.postDelayed(passive, 500)
         }
     }
 
@@ -136,7 +143,10 @@ class ReaderService : AccessibilityService() {
 
     override fun onDestroy() {
         running = false
+        scanning = false
         main.removeCallbacksAndMessages(null)
+        worker.removeCallbacksAndMessages(null)
+        workerThread.quitSafely()
         hideOverlay()
         super.onDestroy()
     }
@@ -228,26 +238,34 @@ class ReaderService : AccessibilityService() {
 
     // ======================= foto da tela + OCR do endereço =======================
 
-    /** Lê a tela atual. Chama done(entregas novas). Usa o texto direto; foto + OCR só se faltar endereço. */
+    /**
+     * Lê a tela atual (no worker). Chama done(entregas novas) no worker.
+     * Usa o texto direto do app; foto + OCR só se algum card não trouxer o endereço.
+     */
     private fun capture(allowOcr: Boolean = true, done: (Int) -> Unit) {
         if (busy) { done(0); return }
         val root = rootInActiveWindow
         if (root == null || root.packageName?.toString() != deliveryPkg) { done(0); return }
         val nodes = textNodes(root)
+        lastPageSig = signature(nodes)
         TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
         val found = direct(nodes)
         val got = found.map { norm(it.name) }.toSet()
-        val pending = cards(nodes, listRect(root)).filter { norm(it.name) !in got }
+        val pendingNames = cards(nodes, null).filter { norm(it.name) !in got }
         val n0 = Store.add(this, found)
-        updateCount()
-        if (pending.isEmpty() || !allowOcr) {
+        ui { updateCount() }
+        if (pendingNames.isEmpty() || !allowOcr) {
             lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
             done(n0); return
         }
         busy = true
-        overlay?.alpha = 0f                      // a bolha não pode cobrir o texto
-        main.postDelayed({ shoot({ n -> done(n0 + n) }, 0, got) }, 90)
+        ui {
+            overlay?.alpha = 0f                  // só no modo reserva (OCR): a bolha não pode cobrir o texto
+            main.postDelayed({ shoot({ n -> worker.post { done(n0 + n) } }, 0, got) }, 90)
+        }
     }
+
+    @Volatile private var lastPageSig = ""
 
     private fun shoot(done: (Int) -> Unit, tries: Int, skip: Set<String>) {
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -329,109 +347,136 @@ class ReaderService : AccessibilityService() {
     }
 
     // ======================= varredura automática =======================
+    // Página inteira por vez (o texto vem completo até de card meio cortado, então nada é pulado).
+    // Usa o comando de rolar do próprio app: instantâneo, e ele avisa quando chegou no topo / no fim.
 
     private fun startScan() {
         if (scanning) { stopScan("Leitura parada"); return }
-        scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0
+        scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0; actionScrollWorks = false
         bubble?.auto = true
-        say("Indo para o topo da lista…")
-        goTop()
+        say("Indo para o topo…")
+        worker.post { goTop() }
     }
 
     private fun stopScan(msg: String?) {
         if (!scanning) return
         scanning = false
-        bubble?.auto = false
-        msg?.let { say(it) }
+        worker.removeCallbacksAndMessages(null)
+        ui { bubble?.auto = false; msg?.let { say(it) } }
     }
 
-    private fun currentSig(): String {
-        val root = rootInActiveWindow ?: return ""
-        if (root.packageName?.toString() != deliveryPkg) return ""
-        return signature(textNodes(root))
-    }
+    private fun inTarget(root: AccessibilityNodeInfo?) = root != null && root.packageName?.toString() == deliveryPkg
 
-    /** Sobe até o topo (rápido), até a lista parar de mudar. */
+    /** Sobe até o topo o mais rápido possível. */
     private fun goTop() {
         if (!scanning) return
         val root = rootInActiveWindow
-        if (root == null || root.packageName?.toString() != deliveryPkg) { stopScan("Leitura parada: saiu do app"); return }
-        val sig = currentSig()
-        if (sig == lastSig) sameCount++ else sameCount = 0
-        lastSig = sig
-        steps++
-        if (sameCount >= 2 || steps > 120) {
-            sameCount = 0; lastSig = ""; steps = 0
-            say("Lendo a lista…")
-            waitSettle { readPage() }
-            return
+        if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return }
+        val list = biggestScrollable(root!!)
+        var moved = 0
+        if (list != null) {
+            // várias páginas de uma vez, até o app dizer que não dá mais
+            while (scanning && moved < 400 && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+                moved++
+                if (moved % 8 == 0) SystemClock.sleep(30)
+            }
         }
-        val list = biggestScrollable(root)
-        if (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) swipe(up = false, fast = true) {}
-        main.postDelayed({ goTop() }, 260)
+        if (list == null) {
+            // app não aceitou o comando: arrasta rápido para baixo até a tela parar de mudar
+            val sig = signatureNow()
+            if (steps++ < 40 && sig != lastSig) {
+                lastSig = sig
+                swipe(up = false, fast = true) { worker.postDelayed({ goTop() }, 120) }
+                return
+            }
+        }
+        actionScrollWorks = moved > 0
+        steps = 0; sameCount = 0; lastSig = ""
+        ui { say("Lendo a lista…") }
+        settle { readPage() }
     }
 
-    /** Lê a página, desce meia tela, espera assentar, repete. */
+    private fun signatureNow(): String {
+        val root = rootInActiveWindow
+        return if (inTarget(root)) signature(textNodes(root!!)) else ""
+    }
+
+    /** Lê a página e desce uma página. Repete até o fim. */
     private fun readPage() {
         if (!scanning) return
         capture { n ->
             if (!scanning) return@capture
             scanNew += n
-            val pacotes = Store.all(this).sumOf { it.count.coerceAtLeast(1) }
-            say(total?.let { "Lendo… $pacotes de $it pacotes" } ?: "Lendo… $pacotes pacotes")
-            val sig = currentSig()
-            if (sig.isNotEmpty() && sig == lastSig) sameCount++ else sameCount = 0
-            lastSig = sig
+            val pac = Store.packages(this)
+            ui { say(total?.let { "Lendo… $pac de $it pacotes" } ?: "Lendo… $pac pacotes") }
             steps++
-            if (sameCount >= 2 || steps > 600) {
-                stopScan(total?.let { "Pronto! $pacotes de $it pacotes" } ?: "Pronto! $scanNew entregas novas")
-                bubble?.flash()
-                return@capture
+            val sig = lastPageSig
+            if (sig == lastSig) sameCount++ else sameCount = 0
+            lastSig = sig
+            if (sameCount >= 2 || steps > 800) { finish(); return@capture }
+
+            val root = rootInActiveWindow
+            if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return@capture }
+            val list = biggestScrollable(root!!)
+            val ok = list?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
+            when {
+                ok -> { actionScrollWorks = true; settle { readPage() } }
+                actionScrollWorks -> {
+                    // o app disse que não dá para descer mais: fim da lista (lê mais uma vez por garantia)
+                    if (sameCount >= 1) finish() else settle { readPage() }
+                }
+                else -> swipe(up = true, fast = false) { settle { readPage() } }
             }
-            swipe(up = true, fast = false) { waitSettle { readPage() } }
         }
     }
 
-    /** Espera a lista parar de mexer (sem tempo fixo longo). */
-    private fun waitSettle(then: () -> Unit) {
+    private fun finish() {
+        val pac = Store.packages(this)
+        stopScan(total?.let { "Pronto! $pac de $it pacotes" } ?: "Pronto! $scanNew entregas novas")
+        ui { bubble?.flash() }
+    }
+
+    /** Espera a rolagem terminar: curto quando a lista para logo (normal), no máximo 0,6 s. */
+    private fun settle(then: () -> Unit) {
         val start = SystemClock.uptimeMillis()
         lateinit var check: Runnable
         check = Runnable {
+            if (!scanning) return@Runnable
             val now = SystemClock.uptimeMillis()
-            if ((now - lastMoveAt > 220 && now - start > 150) || now - start > 1400) then()
-            else main.postDelayed(check, 60)
+            if ((now - lastScrollAt > 90 && now - start > 70) || now - start > 600) then()
+            else worker.postDelayed(check, 30)
         }
-        main.postDelayed(check, 100)
+        worker.postDelayed(check, 40)
     }
 
     /**
-     * Arrasta a lista. Lento = meia tela e "segura" no fim, para a lista não sair deslizando
-     * (assim nenhum card é pulado). Rápido = para voltar ao topo.
+     * Reserva, para apps que não aceitam o comando de rolar: arrasta 3/4 da tela e segura no fim
+     * (sem deslizar), para nenhum card ser pulado.
      */
     private fun swipe(up: Boolean, fast: Boolean, then: () -> Unit) {
         val dm = resources.displayMetrics
         val x = dm.widthPixels * 0.5f
-        val a = dm.heightPixels * 0.74f
-        val b = dm.heightPixels * 0.30f
+        val a = dm.heightPixels * 0.82f
+        val b = dm.heightPixels * 0.22f
         val y1 = if (up) a else b
         val y2 = if (up) b else a
         val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, if (fast) 160L else 420L, !fast)
+        val stroke = GestureDescription.StrokeDescription(path, 0, if (fast) 120L else 300L, !fast)
+        val next = { worker.post { then() }; Unit }
         val cb = object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                if (fast) { then(); return }
-                // segura parado no fim por um instante: mata a inércia
+                if (fast) { next(); return }
                 val hold = Path().apply { moveTo(x, y2); lineTo(x, y2 + 1f) }
-                val stay = stroke.continueStroke(hold, 0, 160L, false)
+                val stay = stroke.continueStroke(hold, 0, 100L, false)
                 val ok = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) { lastMoveAt = SystemClock.uptimeMillis(); then() }
-                    override fun onCancelled(gestureDescription: GestureDescription?) { then() }
+                    override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
+                    override fun onCancelled(gestureDescription: GestureDescription?) { next() }
                 }, null)
-                if (!ok) then()
+                if (!ok) next()
             }
-            override fun onCancelled(gestureDescription: GestureDescription?) { then() }
+            override fun onCancelled(gestureDescription: GestureDescription?) { next() }
         }
-        if (!dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), cb, null)) then()
+        if (!dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), cb, null)) next()
     }
 
     private fun biggestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -457,7 +502,7 @@ class ReaderService : AccessibilityService() {
     private var countView: TextView? = null
 
     private fun updateCount() {
-        val n = Store.all(this).sumOf { it.count.coerceAtLeast(1) }
+        val n = Store.packages(this)
         countView?.text = if (total != null) "$n/$total" else n.toString()
     }
 

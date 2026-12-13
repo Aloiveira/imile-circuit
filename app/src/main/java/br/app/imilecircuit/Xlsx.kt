@@ -14,9 +14,12 @@ object Xlsx {
     /** Clientes no mesmo endereço viram UMA parada, com a soma dos pacotes. */
     fun stops(list: List<Delivery>): List<List<Delivery>> {
         val groups = mutableListOf<MutableList<Delivery>>()
+        val byNumber = HashMap<String, MutableList<MutableList<Delivery>>>()   // só compara com quem tem o mesmo número
         for (d in list) {
-            val g = groups.firstOrNull { Same.samePlace(it[0], d) }
-            if (g != null) g += d else groups += mutableListOf(d)
+            val num = Regex("\\d+").find(d.raw.ifBlank { d.number })?.value?.trimStart('0') ?: ""
+            val bucket = byNumber.getOrPut(num) { mutableListOf() }
+            val g = bucket.firstOrNull { Same.samePlace(it[0], d) }
+            if (g != null) g += d else mutableListOf(d).also { groups += it; bucket += it }
         }
         return groups
     }

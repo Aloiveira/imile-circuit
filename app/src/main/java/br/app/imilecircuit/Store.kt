@@ -4,42 +4,89 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Lista de entregas capturadas, guardada no celular. */
+/**
+ * Lista de entregas capturadas, guardada no celular.
+ * Rápida mesmo com centenas de entregas: repetição exata é achada por busca direta (HashMap);
+ * a comparação tolerante (Same) só roda entre leituras do MESMO nome.
+ */
 object Store {
     private const val PREFS = "capturas"
     private val items = mutableListOf<Delivery>()
+    private val byKey = HashMap<String, Int>()                 // nome+endereço exatos -> posição
+    private val byName = HashMap<String, MutableList<Int>>()   // nome -> posições
     private var loaded = false
+    private var packages = 0
     var listener: (() -> Unit)? = null
+
+    private fun key(d: Delivery) = norm(d.name) + "|" + norm(d.raw)
+
+    private fun reindex() {
+        byKey.clear(); byName.clear(); packages = 0
+        items.forEachIndexed { i, d -> index(i, d) }
+        packages = items.sumOf { it.count.coerceAtLeast(1) }
+    }
+
+    private fun index(i: Int, d: Delivery) {
+        byKey[key(d)] = i
+        byName.getOrPut(norm(d.name)) { mutableListOf() }.let { if (i !in it) it += i }
+    }
 
     @Synchronized
     fun all(ctx: Context): List<Delivery> { load(ctx); return items.toList() }
+
+    @Synchronized
+    fun size(ctx: Context): Int { load(ctx); return items.size }
+
+    /** Total de pacotes lidos (rápido). */
+    @Synchronized
+    fun packages(ctx: Context): Int { load(ctx); return packages }
 
     /** Junta as entregas novas; devolve quantas eram novas. Nunca repete a mesma entrega. */
     @Synchronized
     fun add(ctx: Context, list: List<Delivery>): Int {
         load(ctx)
         var n = 0
+        var changed = false
         for (d in list) {
-            val i = items.indexOfFirst { Same.delivery(it, d) }
-            if (i < 0) { items += d; n++ }
-            else items[i] = Same.merge(items[i], d)
+            val k = key(d)
+            val exact = byKey[k]
+            if (exact != null) {
+                // mesma leitura de novo: só atualiza a quantidade, se mudou no app
+                if (d.count > 0 && items[exact].count != d.count) { items[exact] = items[exact].copy(count = d.count); changed = true }
+                continue
+            }
+            val nm = norm(d.name)
+            val candidates = if (nm.isNotEmpty()) (byName[nm].orEmpty() + byName[""].orEmpty()) else items.indices.toList()
+            val i = candidates.firstOrNull { Same.delivery(items[it], d) }
+            if (i == null) {
+                items += d; index(items.size - 1, d); n++
+            } else {
+                items[i] = Same.merge(items[i], d); index(i, items[i]); byKey[k] = i
+            }
+            changed = true
         }
-        if (list.isNotEmpty()) save(ctx)
-        listener?.invoke()
+        if (changed) {
+            packages = items.sumOf { it.count.coerceAtLeast(1) }
+            save(ctx)
+            listener?.invoke()
+        }
         return n
     }
 
     @Synchronized
-    fun remove(ctx: Context, index: Int) { load(ctx); if (index in items.indices) { items.removeAt(index); save(ctx) } }
+    fun remove(ctx: Context, index: Int) {
+        load(ctx)
+        if (index in items.indices) { items.removeAt(index); reindex(); save(ctx) }
+    }
 
     @Synchronized
-    fun clear(ctx: Context) { items.clear(); save(ctx) }
+    fun clear(ctx: Context) { load(ctx); items.clear(); reindex(); save(ctx) }
 
     private fun load(ctx: Context) {
         if (loaded) return
         loaded = true
-        val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lista", null) ?: return
-        runCatching {
+        val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lista", null)
+        if (s != null) runCatching {
             val a = JSONArray(s)
             for (k in 0 until a.length()) {
                 val o = a.getJSONObject(k)
@@ -49,13 +96,7 @@ object Store {
                 )
             }
         }
-        // limpa repetidas que versões anteriores guardaram
-        val clean = mutableListOf<Delivery>()
-        for (d in items) {
-            val i = clean.indexOfFirst { Same.delivery(it, d) }
-            if (i < 0) clean += d else clean[i] = Same.merge(clean[i], d)
-        }
-        if (clean.size != items.size) { items.clear(); items += clean; save(ctx) }
+        reindex()
     }
 
     private fun save(ctx: Context) {

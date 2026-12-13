@@ -67,10 +67,12 @@ class MainActivity : Activity() {
         }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        Store.listener = { runOnUiThread { refresh() } }
+        Store.listener = { if (visibleNow) runOnUiThread { refresh() } }
     }
 
-    override fun onResume() { super.onResume(); refresh() }
+    private var visibleNow = false
+    override fun onResume() { super.onResume(); visibleNow = true; refresh() }
+    override fun onPause() { visibleNow = false; super.onPause() }
 
     // ---------------- cabeçalho ----------------
     private fun buildHeader(): View {
