@@ -384,6 +384,14 @@ class ReaderService : AccessibilityService() {
             .addOnFailureListener { busy = false; done(0) }
     }
 
+    // nomes lidos nas últimas páginas (os cards que se repetem entre uma página e outra não são lidos de novo)
+    private val recent = ArrayDeque<MutableSet<String>>()
+    @Synchronized private fun recentNames(): Set<String> = recent.flatten().toSet()
+    @Synchronized private fun rememberName(c: Card) { if (recent.isEmpty()) recent.addLast(mutableSetOf()); recent.last() += c.key }
+    @Synchronized private fun newPage() { recent.addLast(mutableSetOf()); while (recent.size > 3) recent.removeFirst() }
+
+    private fun fullPage(root: AccessibilityNodeInfo): Int? = listRect(root)?.let { it.height() - dp(8) }
+
     /** Linha da foto que corresponde ao nome do cliente (tolera erro de leitura), perto de onde o card está. */
     private fun findName(c: Card, lines: List<OLine>): OLine? {
         val want = norm(c.name).replace(" ", "")
