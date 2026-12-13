@@ -66,7 +66,7 @@ class ReaderService : AccessibilityService() {
     }
 
     private data class TextNode(val text: String, val r: Rect)
-    private data class Card(val name: String, val count: Int, val box: Rect)
+    private data class Card(val name: String, val count: Int, val box: Rect, val nameTop: Int)
     private data class Word(val text: String, val r: Rect)
 
     private val main = Handler(Looper.getMainLooper())
@@ -223,10 +223,11 @@ class ReaderService : AccessibilityService() {
             val r = t.third
             val nextTop = names.getOrNull(i + 1)?.third?.top
             val tag = tags.filter { it.r.top >= r.bottom - 4 && (nextTop == null || it.r.top < nextTop) }.minByOrNull { it.r.top }
-            val bottom = tag?.r?.top ?: nextTop ?: return@forEachIndexed   // card cortado no fim da tela
-            if (list != null && bottom > list.bottom) return@forEachIndexed
+            // card cortado embaixo: lê até o fim da lista; se o endereço não estiver inteiro, a validação recusa
+            var bottom = tag?.r?.top ?: nextTop ?: list?.bottom ?: return@forEachIndexed
+            if (list != null) bottom = minOf(bottom, list.bottom)
             if (bottom - r.bottom < 20) return@forEachIndexed
-            out += Card(t.first, t.second, Rect(r.left - 10, r.bottom, w, bottom))
+            out += Card(t.first, t.second, Rect(r.left - 10, r.bottom, w, bottom), r.top)
         }
         return out
     }
@@ -251,26 +252,20 @@ class ReaderService : AccessibilityService() {
         TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
         val found = direct(nodes)
         val got = found.map { norm(it.name) }.toSet()
-        val pendingNames = cards(nodes, null).filter { norm(it.name) !in got }
+        val known = got + recentNames()
+        val pendingNames = cards(nodes, null).filter { norm(it.name) + "#" + it.count !in known && norm(it.name) !in got }
         val n0 = Store.add(this, found)
         ui { updateCount() }
         if (pendingNames.isEmpty() || !allowOcr) {
-            nextScrollPx = null
+            // nada novo para ler por foto: rola a página inteira (rápido)
+            nextScrollPx = if (allowOcr && cards(nodes, null).isNotEmpty()) fullPage(root) else null
             lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
             done(n0); return
         }
-        // modo com foto: a próxima rolagem para exatamente no começo do primeiro card que não coube inteiro
-        val list = listRect(root)
-        val complete = cards(nodes, list)
-        nextScrollPx = if (list != null) {
-            val lastDone = complete.maxOfOrNull { it.box.bottom }
-            val dist = if (lastDone != null) lastDone - list.top - dp(12) else (list.height() * 0.4).toInt()
-            dist.coerceIn((list.height() * 0.25).toInt(), (list.height() * 0.8).toInt())
-        } else null
         busy = true
         ui {
             overlay?.alpha = 0f                  // só no modo reserva (OCR): a bolha não pode cobrir o texto
-            main.postDelayed({ shoot({ n -> worker.post { done(n0 + n) } }, 0, got) }, 90)
+            main.postDelayed({ shoot({ n -> worker.post { done(n0 + n) } }, 0, known) }, 60)
         }
     }
 
@@ -300,22 +295,38 @@ class ReaderService : AccessibilityService() {
     }
 
     private fun process(bmp: Bitmap, nodes: List<TextNode>, list: Rect?, skip: Set<String>, done: (Int) -> Unit) {
-        val cards = cards(nodes, list).filter { norm(it.name) !in skip }
+        val all = cards(nodes, list)
+        val cards = all.filter { norm(it.name) + "#" + it.count !in skip && norm(it.name) !in skip }
         if (cards.isEmpty()) {
+            nextScrollPx = list?.height()
             lastDump = dump(nodes, cards, emptyList())
             busy = false; done(0); return
         }
-        recognizer.process(InputImage.fromBitmap(bmp, 0))
+        // OCR só na faixa dos cards a ler (imagem menor = mais rápido)
+        val top = (cards.minOf { it.box.top } - 4).coerceAtLeast(0)
+        val bottom = cards.maxOf { it.box.bottom }.coerceAtMost(bmp.height)
+        val crop = if (bottom - top > 40) Bitmap.createBitmap(bmp, 0, top, bmp.width, bottom - top) else bmp
+        val offset = if (crop === bmp) 0 else top
+        recognizer.process(InputImage.fromBitmap(crop, 0))
             .addOnSuccessListener { text ->
                 val words = text.textBlocks.flatMap { it.lines }.filter { abs(it.angle) < 8f }.flatMap { l ->
-                    l.elements.mapNotNull { e -> e.boundingBox?.let { Word(e.text, it) } }
+                    l.elements.mapNotNull { e -> e.boundingBox?.let { b -> Word(e.text, Rect(b.left, b.top + offset, b.right, b.bottom + offset)) } }
                 }.filterNot { WATERMARK.matches(it.text.trim(',', '.')) }
                 val found = mutableListOf<Delivery>()
                 val read = mutableListOf<String>()
+                var firstUnread: Card? = null
                 for (c in cards) {
                     val addr = addressIn(c.box, words)
                     read += "${c.name} (${c.count}) -> $addr"
-                    Address.split(addr, c.name, c.count)?.let { found += it }
+                    val d = Address.split(addr, c.name, c.count)
+                    if (d != null) { found += d; rememberName(c) }
+                    else if (firstUnread == null || c.nameTop < firstUnread!!.nameTop) firstUnread = c
+                }
+                // rola o máximo possível: até o primeiro card que não deu para ler inteiro (ou a página toda)
+                nextScrollPx = list?.let { l ->
+                    val fu = firstUnread
+                    val target = if (fu != null) fu.nameTop - l.top - dp(8) else l.height() - dp(8)
+                    target.coerceIn((l.height() * 0.3).toInt(), l.height() - dp(8))
                 }
                 lastDump = dump(nodes, cards, read)
                 val n = Store.add(this, found)
@@ -325,6 +336,14 @@ class ReaderService : AccessibilityService() {
             }
             .addOnFailureListener { busy = false; done(0) }
     }
+
+    // nomes lidos nas últimas páginas (os cards que se repetem entre uma página e outra não são lidos de novo)
+    private val recent = ArrayDeque<MutableSet<String>>()
+    @Synchronized private fun recentNames(): Set<String> = recent.flatten().toSet()
+    @Synchronized private fun rememberName(c: Card) { if (recent.isEmpty()) recent.addLast(mutableSetOf()); recent.last() += norm(c.name) + "#" + c.count }
+    @Synchronized private fun newPage() { recent.addLast(mutableSetOf()); while (recent.size > 3) recent.removeFirst() }
+
+    private fun fullPage(root: AccessibilityNodeInfo): Int? = listRect(root)?.let { it.height() - dp(8) }
 
     /** Junta as palavras dentro da área do endereço, linha por linha, na ordem da tela. */
     private fun addressIn(box: Rect, words: List<Word>): String {
@@ -364,6 +383,7 @@ class ReaderService : AccessibilityService() {
     private fun startScan() {
         if (scanning) { stopScan("Leitura parada"); return }
         scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0; actionScrollWorks = false
+        synchronized(this) { recent.clear() }
         bubble?.auto = true
         say("Indo para o topo…")
         worker.post { goTop() }
@@ -415,6 +435,7 @@ class ReaderService : AccessibilityService() {
     /** Lê a página e desce uma página. Repete até o fim. */
     private fun readPage() {
         if (!scanning) return
+        newPage()
         capture { n ->
             if (!scanning) return@capture
             scanNew += n
@@ -504,12 +525,12 @@ class ReaderService : AccessibilityService() {
         val y1 = (list.bottom - dp(16)).toFloat()
         val y2 = (y1 - px - slop).coerceAtLeast((list.top + dp(8)).toFloat())
         val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 380L, true)
+        val stroke = GestureDescription.StrokeDescription(path, 0, 260L, true)
         val next = { worker.post { then() }; Unit }
         val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 val hold = Path().apply { moveTo(x, y2); lineTo(x, y2 + 1f) }
-                val stay = stroke.continueStroke(hold, 0, 120L, false)
+                val stay = stroke.continueStroke(hold, 0, 70L, false)
                 val ok2 = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
                     override fun onCancelled(gestureDescription: GestureDescription?) { next() }
