@@ -83,7 +83,7 @@ class ReaderService : AccessibilityService() {
     private var total: Int? = null
     private var lastMoveAt = 0L
     private val passive = Runnable {
-        if (!scanning && overlay != null) capture { n -> if (n > 0) { bubble?.flash(); say("+$n " + if (n == 1) "entrega" else "entregas") } }
+        if (!scanning && overlay != null) capture(allowOcr = false) { n -> if (n > 0) { bubble?.flash(); say("+$n " + if (n == 1) "entrega" else "entregas") } }
     }
 
     // bolha
@@ -103,21 +103,32 @@ class ReaderService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null) return
         val pkg = e.packageName?.toString() ?: return
-        if (pkg == packageName) {
-            if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { stopScan(null); hideOverlay() }
-            return
-        }
         deliveryPkg = prefsPkg() ?: deliveryPkg
         val target = deliveryPkg ?: return
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            main.removeCallbacks(visibility); main.postDelayed(visibility, 450)
+        }
         if (pkg == target) {
-            if (overlay == null) showOverlay()
+            if (overlay == null) { main.removeCallbacks(visibility); main.postDelayed(visibility, 150) }
             if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 lastMoveAt = SystemClock.uptimeMillis()
-                if (!scanning) { main.removeCallbacks(passive); main.postDelayed(passive, 700) }
+                if (!scanning) { main.removeCallbacks(passive); main.postDelayed(passive, 600) }
             }
-        } else if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            !pkg.startsWith("com.android.systemui") && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) {
-            stopScan(null); hideOverlay()
+        }
+    }
+
+    /**
+     * Decide pela janela que está realmente aberta (não pelo app que mandou o evento):
+     * notificação do WhatsApp, teclado ou barra do sistema não fazem a bolha sumir.
+     */
+    private val visibility = Runnable {
+        val active = rootInActiveWindow?.packageName?.toString() ?: return@Runnable
+        val target = deliveryPkg ?: return@Runnable
+        when {
+            active == target -> showOverlay()
+            active == packageName -> { stopScan(null); hideOverlay() }
+            active.startsWith("com.android.systemui") || active.contains("inputmethod") || active.contains("keyboard") -> {}
+            else -> { stopScan(null); hideOverlay() }
         }
     }
 
@@ -218,7 +229,7 @@ class ReaderService : AccessibilityService() {
     // ======================= foto da tela + OCR do endereço =======================
 
     /** Lê a tela atual. Chama done(entregas novas). Usa o texto direto; foto + OCR só se faltar endereço. */
-    private fun capture(done: (Int) -> Unit) {
+    private fun capture(allowOcr: Boolean = true, done: (Int) -> Unit) {
         if (busy) { done(0); return }
         val root = rootInActiveWindow
         if (root == null || root.packageName?.toString() != deliveryPkg) { done(0); return }
@@ -229,7 +240,7 @@ class ReaderService : AccessibilityService() {
         val pending = cards(nodes, listRect(root)).filter { norm(it.name) !in got }
         val n0 = Store.add(this, found)
         updateCount()
-        if (pending.isEmpty()) {
+        if (pending.isEmpty() || !allowOcr) {
             lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
             done(n0); return
         }
@@ -443,39 +454,55 @@ class ReaderService : AccessibilityService() {
 
     // ======================= bolha =======================
 
-    private fun updateCount() { bubble?.count = Store.all(this).sumOf { it.count.coerceAtLeast(1) } }
+    private var countView: TextView? = null
 
+    private fun updateCount() {
+        val n = Store.all(this).sumOf { it.count.coerceAtLeast(1) }
+        countView?.text = if (total != null) "$n/$total" else n.toString()
+    }
+
+    /**
+     * Cápsula flutuante: botão laranja (lê a lista inteira), número de pacotes lidos e ✓ (voltar ao PackRota).
+     * Arraste pela cápsula para mudar de lugar; ela encosta na borda.
+     */
     @SuppressLint("ClickableViewAccessibility")
     private fun showOverlay() {
         if (overlay != null) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(6), dp(6), dp(6), dp(10))
+            setPadding(dp(10), dp(10), dp(10), dp(12))          // espaço para a sombra
+        }
+        val capsule = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = rounded(Color.WHITE, 34, Color.parseColor("#14000000"), 1)
+            elevation = dp(8).toFloat()
+            setPadding(dp(5), dp(5), dp(5), dp(6))
         }
         val bub = BubbleView(this)
-        root.addView(bub)
-        val menu = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(Color.WHITE, 99); elevation = dp(6).toFloat()
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        menu.addView(ImageView(this).apply {
+        capsule.addView(bub)
+        val cnt = label("0", 15f, C.ink, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+        capsule.addView(cnt, LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
+        capsule.addView(label("pacotes", 10f, C.mute).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(6)) },
+            LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
+        capsule.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(dp(28), dp(1)))
+        capsule.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_check)
             imageTintList = android.content.res.ColorStateList.valueOf(C.ok)
-            setPadding(dp(11), dp(11), dp(11), dp(11)); contentDescription = "Concluir"
-            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 47, 75, 255))
+            setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Concluir e voltar ao PackRota"
+            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 31, 169, 113))
             isClickable = true
             setOnClickListener {
                 stopScan(null)
                 startActivity(Intent(this@ReaderService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        root.addView(menu, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(2) })
+        root.addView(capsule)
+
         val fb = label("", 12f, Color.WHITE, true).apply {
-            background = rounded(Color.argb(235, 13, 23, 82), 99)
-            setPadding(dp(10), dp(6), dp(10), dp(6)); visibility = View.GONE; gravity = Gravity.CENTER
-            maxWidth = dp(180)
+            background = rounded(Color.argb(240, 16, 21, 48), 12)
+            setPadding(dp(10), dp(7), dp(10), dp(7)); visibility = View.GONE; gravity = Gravity.CENTER
+            maxWidth = dp(150)
         }
         root.addView(fb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
@@ -485,11 +512,16 @@ class ReaderService : AccessibilityService() {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = dm.widthPixels - dp(90); y = (dm.heightPixels * 0.55f).toInt() }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            val prefs = getSharedPreferences("config", MODE_PRIVATE)
+            x = prefs.getInt("bolha_x", dm.widthPixels - dp(84))
+            y = prefs.getInt("bolha_y", (dm.heightPixels * 0.45f).toInt())
+        }
 
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var dragging = false
-        bub.setOnTouchListener { _, e ->
+        val drag = View.OnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = params.x; oy = params.y; dragging = false }
                 MotionEvent.ACTION_MOVE -> {
@@ -504,7 +536,9 @@ class ReaderService : AccessibilityService() {
             }
             true
         }
-        // bolha: usa a sobreposição de tela quando permitida; senão, a janela da acessibilidade
+        bub.setOnTouchListener(drag)
+
+        // usa a sobreposição de tela quando permitida; senão, a janela da acessibilidade
         val types = buildList {
             if (Settings.canDrawOverlays(this@ReaderService)) add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
             add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
@@ -515,15 +549,16 @@ class ReaderService : AccessibilityService() {
             if (runCatching { wm.addView(root, params) }.isSuccess) { added = true; break }
         }
         if (!added) return
-        overlay = root; bubble = bub; feedback = fb
+        overlay = root; bubble = bub; feedback = fb; countView = cnt
+        root.alpha = 0f; root.scaleX = 0.85f; root.scaleY = 0.85f
+        root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
         root.post { snapToEdge(wm, root, params) }
         updateCount()
-        say("Toque na bolha para ler a lista inteira")
     }
 
     private fun hideOverlay() {
         overlay?.let { runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }
-        overlay = null; bubble = null; feedback = null
+        overlay = null; bubble = null; feedback = null; countView = null
     }
 
     private fun snapToEdge(wm: WindowManager, v: View, p: WindowManager.LayoutParams) {
@@ -532,6 +567,11 @@ class ReaderService : AccessibilityService() {
         android.animation.ValueAnimator.ofInt(p.x, target).apply {
             duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { p.x = it.animatedValue as Int; if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, p) } }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    getSharedPreferences("config", MODE_PRIVATE).edit().putInt("bolha_x", p.x).putInt("bolha_y", p.y).apply()
+                }
+            })
         }.start()
     }
 
