@@ -10,8 +10,22 @@ android {
         applicationId = "br.app.imilecircuit"
         minSdk = 30
         targetSdk = 34
-        versionCode = 23
-        versionName = "5.6"
+        versionCode = 24
+        versionName = "5.7"
+    }
+    // Assinatura FIXA: todas as versões saem com a mesma chave, então instalam por cima da anterior.
+    // A chave fica criptografada em signing/; a senha está só no segredo PR_KS_PASS do GitHub.
+    val ks = System.getenv("PR_KEYSTORE")
+    if (ks != null) {
+        signingConfigs {
+            create("fixa") {
+                storeFile = file(ks)
+                storePassword = System.getenv("PR_KS_PASS")
+                keyAlias = "packrota"
+                keyPassword = System.getenv("PR_KS_PASS")
+            }
+        }
+        buildTypes { getByName("debug") { signingConfig = signingConfigs.getByName("fixa") } }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -21,7 +21,16 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - name: Abrir a chave fixa de assinatura
+        env:
+          PR_KS_PASS: ${{ secrets.PR_KS_PASS }}
+        if: env.PR_KS_PASS != ''
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -in signing/packrota.jks.enc -out "$RUNNER_TEMP/packrota.jks" -pass env:PR_KS_PASS
+          echo "PR_KEYSTORE=$RUNNER_TEMP/packrota.jks" >> "$GITHUB_ENV"
       - run: gradle :app:assembleDebug --no-daemon
+        env:
+          PR_KS_PASS: ${{ secrets.PR_KS_PASS }}
       - run: cp app/build/outputs/apk/debug/app-debug.apk packrota.apk
       - uses: actions/upload-artifact@v4
         with: { name: packrota-apk, path: packrota.apk, retention-days: 7 }
