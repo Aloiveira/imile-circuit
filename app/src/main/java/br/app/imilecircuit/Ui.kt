@@ -15,7 +15,7 @@ import android.widget.TextView
 
 /** Cores e peças visuais do app. */
 object C {
-    val bg = Color.parseColor("#F3F5FB")
+    val bg = Color.parseColor("#F5F6FA")
     val ink = Color.parseColor("#101530")
     val mute = Color.parseColor("#6B7190")
     val line = Color.parseColor("#E4E7F2")
@@ -24,6 +24,10 @@ object C {
     val accent = Color.parseColor("#FF8A2A")
     val danger = Color.parseColor("#E5484D")
     val soft = Color.parseColor("#EAEEFF")
+    val orange = Color.parseColor("#FF7A1A")
+    val orangeDeep = Color.parseColor("#E2480F")
+    val orangeSoft = Color.parseColor("#FFF1E6")
+    val orangeInk = Color.parseColor("#B5400A")
     val ok = Color.parseColor("#1FA971")
 }
 

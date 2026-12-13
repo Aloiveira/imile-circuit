@@ -50,7 +50,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = C.primary
+        window.statusBarColor = C.orange
         window.navigationBarColor = Color.WHITE
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -89,7 +89,7 @@ class MainActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, dp(6)); isClickable = true; contentDescription = "$name: $desc"
-                background = touchable(rounded(Color.TRANSPARENT, 14), Color.argb(30, 47, 75, 255))
+                background = touchable(rounded(Color.TRANSPARENT, 16), Color.argb(30, 255, 122, 26))
                 setOnClickListener { selectTab(i) }
             }
             val ic = icon(iconRes, C.mute, 24)
@@ -107,21 +107,25 @@ class MainActivity : Activity() {
         tabViews.forEachIndexed { k, v -> v.visibility = if (k == currentTab) View.VISIBLE else View.GONE }
         navItems.forEachIndexed { k, (ic, tx) ->
             val on = k == currentTab
-            ic.imageTintList = android.content.res.ColorStateList.valueOf(if (on) C.primary else C.mute)
-            tx.setTextColor(if (on) C.primary else C.mute)
-            (ic.parent as View).background = touchable(rounded(if (on) C.soft else Color.TRANSPARENT, 14), Color.argb(30, 47, 75, 255))
+            ic.imageTintList = android.content.res.ColorStateList.valueOf(if (on) C.orange else C.mute)
+            tx.setTextColor(if (on) C.orangeInk else C.mute)
+            (ic.parent as View).background = touchable(rounded(if (on) C.orangeSoft else Color.TRANSPARENT, 16), Color.argb(30, 255, 122, 26))
         }
         if (visibleNow) refresh()
     }
 
     private fun section(title: String, sub: String? = null): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(22), dp(4), dp(8))
-        addView(label(title, 18f, C.ink, true))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(View(context).apply { background = rounded(C.orange, 99) }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
+            addView(label(title, 18f, C.ink, true))
+        })
         if (sub != null) addView(label(sub, 12.5f, C.mute).apply { setPadding(0, dp(5), 0, 0); setLineSpacing(0f, 1.2f) })
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18); lift(1)
+        orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 20, Color.parseColor("#EDEFF5"), 1); lift(1)
         setPadding(dp(16), dp(14), dp(16), dp(14))
     }
 
@@ -139,15 +143,16 @@ class MainActivity : Activity() {
         val h = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(14), dp(20), dp(18))
-            background = gradient(C.primary, C.deep).apply {
+            background = gradient(C.orange, C.orangeDeep).apply {
                 val r = dp(28).toFloat()
                 cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
             }
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        top.addView(FrameLayout(this).apply {
+            background = rounded(Color.WHITE, 99); elevation = dp(4).toFloat()
+            addView(ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
         })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
         titles.addView(label("PackRota", 24f, Color.WHITE, true))
@@ -214,7 +219,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(4))
             layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, rounded(C.accent, 16), Color.WHITE) { export() }.apply { lift(3) },
+        head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, gradient(C.orange, C.orangeDeep, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { export() }.apply { lift(3) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
         chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; refresh() } }
@@ -298,14 +303,28 @@ class MainActivity : Activity() {
         resumoBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(resumoBody)
 
-        box.addView(section("Valor por pacote", "Informe uma vez quanto você recebe por pacote. Fica salvo e calcula o ganho de cada dia."))
-        val pc = card()
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(label("R$ por pacote", 15f, C.ink, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(section("Valor por pacote", "Informe uma vez quanto você recebe por pacote. Fica salvo."))
+        val pc = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = gradient(C.orange, C.orangeDeep, radiusDp = 22); lift(4)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(label("R$", 15f, C.orange, true).apply { gravity = Gravity.CENTER; background = rounded(Color.WHITE, 99) },
+            LinearLayout.LayoutParams(dp(38), dp(38)))
+        top.addView(label("Você recebe por pacote", 14f, Color.WHITE, true).apply { setPadding(dp(10), 0, 0, 0) })
+        pc.addView(top)
+        val field = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.WHITE, 16); setPadding(dp(16), dp(4), dp(16), dp(4))
+        }
+        field.addView(label("R$", 26f, C.mute, true))
         priceInput = android.widget.EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(prefs.getString("valor_pacote", "")); hint = "0,00"; textSize = 18f; gravity = Gravity.END
-            minWidth = dp(110); setSelectAllOnFocus(true)
+            setText(price().takeIf { it > 0 }?.let { String.format(Locale("pt", "BR"), "%.2f", it) } ?: ""); hint = "0,00"; textSize = 32f
+            setTextColor(C.ink); setHintTextColor(Color.parseColor("#C2C6D6"))
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            background = null; setPadding(dp(10), dp(8), 0, dp(8)); setSelectAllOnFocus(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -314,9 +333,20 @@ class MainActivity : Activity() {
                     renderResumo()
                 }
             })
+            // ao sair do campo: mostra bonito, "2,70"
+            setOnFocusChangeListener { v, has ->
+                if (!has) {
+                    val p = price()
+                    if (p > 0) (v as android.widget.EditText).setText(String.format(Locale("pt", "BR"), "%.2f", p))
+                    hideKeyboard(v)
+                }
+            }
+            setOnEditorActionListener { v, _, _ -> v.clearFocus(); hideKeyboard(v); true }
         }
-        row.addView(priceInput)
-        pc.addView(row)
+        field.addView(priceInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pc.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        priceSummary = label("", 13.5f, Color.WHITE, true).apply { setPadding(dp(2), dp(12), dp(2), 0) }
+        pc.addView(priceSummary)
         box.addView(pc)
 
         memoriaBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -329,6 +359,11 @@ class MainActivity : Activity() {
     }
 
     private lateinit var memoriaBody: LinearLayout
+    private lateinit var priceSummary: TextView
+
+    private fun hideKeyboard(v: View) {
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+    }
     private lateinit var historyBody: LinearLayout
 
     private fun price(): Double = prefs.getString("valor_pacote", "")!!.replace(',', '.').toDoubleOrNull() ?: 0.0
@@ -342,11 +377,11 @@ class MainActivity : Activity() {
         val scanned = ScanStore.totalScanned(this)
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun tile(n: String, cap: String, color: Int) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 16); lift(1); setPadding(dp(14), dp(12), dp(14), dp(12))
+            orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18, Color.parseColor("#EDEFF5"), 1); lift(1); setPadding(dp(14), dp(12), dp(14), dp(12))
             addView(label(n, 24f, color, true)); addView(label(cap, 12f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
         }
         listOf(
-            listOf(Triple("$pac", "pacotes", C.danger), Triple("${stops.size}", "paradas", C.primary)),
+            listOf(Triple("$pac", "pacotes", C.orange), Triple("${stops.size}", "paradas", C.primary)),
             listOf(Triple("${items.size}", "clientes", C.ink), Triple("$condos", "prédios/condomínios", C.ink)),
             listOf(Triple("${hoods.size}", "bairros", C.ink), Triple("$scanned", "bipados", C.ok))
         ).forEach { pair ->
@@ -358,7 +393,13 @@ class MainActivity : Activity() {
         }
         resumoBody.addView(section("Hoje"))
         resumoBody.addView(grid)
-        if (price() > 0) resumoBody.addView(label("Ganho estimado: ${money(pac * price())}", 17f, C.ok, true).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) })
+        priceSummary.text = if (price() > 0) "Hoje: $pac pacotes × ${money(price())} = ${money(pac * price())}" else "Digite o valor para calcular o ganho do dia"
+        if (price() > 0) resumoBody.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.parseColor("#E8F7EF"), 18); setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(label("Ganho de hoje", 15f, Color.parseColor("#0F7A4D"), true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(label(money(pac * price()), 24f, Color.parseColor("#0F7A4D"), true))
+        })
 
         if (hoods.isNotEmpty()) {
             resumoBody.addView(section("Pacotes por bairro"))
@@ -417,6 +458,14 @@ class MainActivity : Activity() {
             hc.addView(r)
         }
         if (week > 0) hc.addView(label("Total dos últimos dias: ${money(week)}", 14f, C.ok, true).apply { setPadding(dp(4), dp(10), dp(4), 0) })
+        if (keys.isNotEmpty()) hc.addView(link("Limpar histórico dos últimos dias") {
+            AlertDialog.Builder(this).setTitle("Limpar histórico?")
+                .setMessage("Apaga os pacotes, paradas e ganhos dos últimos dias. As entregas de hoje e o valor por pacote continuam.")
+                .setPositiveButton("Limpar") { _, _ ->
+                    prefs.edit().putString("historico", "{}").apply()
+                    renderResumo()
+                }.setNegativeButton("Cancelar", null).show()
+        }.apply { setTextColor(C.danger) })
         historyBody.addView(hc)
     }
 
