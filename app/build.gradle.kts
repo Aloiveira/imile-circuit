@@ -14,7 +14,7 @@ android {
         versionName = "5.7"
     }
     // Assinatura FIXA: todas as versões saem com a mesma chave, então instalam por cima da anterior.
-    // A chave fica criptografada em signing/; a senha está só no segredo PR_KS_PASS do GitHub.
+    // A chave é criada pelo GitHub com a senha do segredo PR_KS_PASS e fica criptografada em signing/.
     val ks = System.getenv("PR_KEYSTORE")
     if (ks != null) {
         signingConfigs {

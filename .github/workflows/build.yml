@@ -21,12 +21,27 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - name: Abrir a chave fixa de assinatura
+      # Chave FIXA de assinatura: criada uma vez pelo próprio GitHub com a SUA senha (segredo PR_KS_PASS)
+      # e guardada criptografada em signing/. Ninguém além de você conhece a senha.
+      - name: Chave fixa de assinatura
         env:
           PR_KS_PASS: ${{ secrets.PR_KS_PASS }}
+          GH_TOKEN: ${{ github.token }}
         if: env.PR_KS_PASS != ''
         run: |
-          openssl enc -d -aes-256-cbc -pbkdf2 -in signing/packrota.jks.enc -out "$RUNNER_TEMP/packrota.jks" -pass env:PR_KS_PASS
+          if [ ! -f signing/packrota.jks.enc ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore "$RUNNER_TEMP/packrota.jks" -storetype PKCS12 -alias packrota \
+              -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PR_KS_PASS" -keypass "$PR_KS_PASS" \
+              -dname "CN=PackRota, O=PackRota, C=BR"
+            openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/packrota.jks" -out signing/packrota.jks.enc -pass env:PR_KS_PASS
+            git config user.name "PackRota CI"; git config user.email "ci@packrota.invalid"
+            git add signing/packrota.jks.enc
+            git commit -m "Chave de assinatura fixa (criptografada) [skip ci]"
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" HEAD:main
+          else
+            openssl enc -d -aes-256-cbc -pbkdf2 -in signing/packrota.jks.enc -out "$RUNNER_TEMP/packrota.jks" -pass env:PR_KS_PASS
+          fi
           echo "PR_KEYSTORE=$RUNNER_TEMP/packrota.jks" >> "$GITHUB_ENV"
       - run: gradle :app:assembleDebug --no-daemon
         env:
