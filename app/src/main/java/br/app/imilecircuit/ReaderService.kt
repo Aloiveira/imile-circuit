@@ -94,6 +94,7 @@ class ReaderService : AccessibilityService() {
     override fun onServiceConnected() {
         running = true
         deliveryPkg = prefsPkg()
+        if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null) showOverlay()
     }
 
     private fun prefsPkg() = getSharedPreferences("config", MODE_PRIVATE).getString("app_entregas", null)
@@ -454,7 +455,17 @@ class ReaderService : AccessibilityService() {
             }
             true
         }
-        if (runCatching { wm.addView(root, params) }.isFailure) return
+        // bolha: usa a sobreposição de tela quando permitida; senão, a janela da acessibilidade
+        val types = buildList {
+            if (Settings.canDrawOverlays(this@ReaderService)) add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        }
+        var added = false
+        for (t in types) {
+            params.type = t
+            if (runCatching { wm.addView(root, params) }.isSuccess) { added = true; break }
+        }
+        if (!added) return
         overlay = root; bubble = bub; feedback = fb
         root.post { snapToEdge(wm, root, params) }
         updateCount()

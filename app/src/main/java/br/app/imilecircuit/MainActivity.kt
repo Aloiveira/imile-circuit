@@ -164,21 +164,57 @@ class MainActivity : Activity() {
         actionHolder.removeAllViews()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val full = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        if (ReaderService.isEnabled(this)) {
-            col.addView(pill("Abrir app de entregas", R.drawable.ic_scan,
-                gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) {
-                openDeliveryApp(askIfUnknown = true)
-            }.apply { lift(6); minimumHeight = dp(60) }, full)
+        val overlayOk = Settings.canDrawOverlays(this)
+        val readerOk = ReaderService.isEnabled(this)
+
+        // passo a passo de ativação
+        if (!overlayOk || !readerOk) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18); lift(1)
+                setPadding(dp(16), dp(14), dp(16), dp(8))
+            }
+            card.addView(label("Ativar o PackRota", 16f, C.ink, true).apply { setPadding(0, 0, 0, dp(6)) })
+            card.addView(setupRow("1", "Sobreposição de tela", "mostra a bolha sobre o app de entregas", overlayOk) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            })
+            card.addView(setupRow("2", "Leitura (acessibilidade)", "lê a lista e rola sozinho", readerOk) { explainDirect() })
+            col.addView(card, full)
+        }
+
+        val ready = readerOk
+        col.addView(pill("Abrir app de entregas", R.drawable.ic_scan,
+            if (ready) gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+            else rounded(Color.parseColor("#C9CDE0"), 16), Color.WHITE) {
+            if (ready) openDeliveryApp(askIfUnknown = true)
+            else Toast.makeText(this, "Ative a leitura primeiro (passo 2)", Toast.LENGTH_SHORT).show()
+        }.apply { if (ready) lift(6); minimumHeight = dp(60) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (overlayOk && readerOk) 0 else 12) })
+        if (ready) {
             col.addView(label("Na lista do app de entregas, toque na bolha laranja: o PackRota vai ao topo, desce a lista sozinho e lê cada entrega.", 13f, C.ok, true)
                 .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
             col.addView(link("Copiar diagnóstico") { copyDiagnostic() })
-        } else {
-            col.addView(pill("Ativar leitura", R.drawable.ic_check, rounded(C.ok, 16), Color.WHITE) { explainDirect() }
-                .apply { lift(6); minimumHeight = dp(60) }, full)
-            col.addView(label("Só na primeira vez: o PackRota precisa da permissão de acessibilidade para ler a lista do app de entregas.", 13f, C.mute)
-                .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
         }
         actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /** Uma linha do passo a passo: número, título, explicação e ✓ ou botão "Ativar". */
+    private fun setupRow(n: String, title: String, sub: String, ok: Boolean, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        row.addView(label(if (ok) "✓" else n, 13f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = rounded(if (ok) C.ok else C.primary, 99)
+        }, LinearLayout.LayoutParams(dp(26), dp(26)))
+        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+        txt.addView(label(title, 15f, C.ink, true))
+        txt.addView(label(if (ok) "Ativo" else sub, 12f, if (ok) C.ok else C.mute).apply { setPadding(0, dp(3), 0, 0) })
+        row.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (!ok) row.addView(label("Ativar", 14f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = touchable(rounded(C.primary, 99)); isClickable = true
+            setPadding(dp(16), dp(10), dp(16), dp(10)); setOnClickListener { onClick() }
+        })
+        return row
     }
 
     private fun link(text: String, onClick: () -> Unit) = label(text, 14f, C.primary, true).apply {
