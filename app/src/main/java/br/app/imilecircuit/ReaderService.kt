@@ -287,7 +287,7 @@ class ReaderService : AccessibilityService() {
         if (pendingNames.isEmpty() || !allowOcr) {
             // nada novo para ler por foto: rola a página inteira (rápido)
             nextScrollPx = if (allowOcr && cards(nodes, null).isNotEmpty()) fullPage(root) else null
-            lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
+            if (found.isNotEmpty()) lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
             done(n0); return
         }
         busy = true
@@ -322,34 +322,48 @@ class ReaderService : AccessibilityService() {
         })
     }
 
+    private data class OLine(val text: String, val r: Rect)
+
     private fun process(bmp: Bitmap, nodes: List<TextNode>, list: Rect?, skip: Set<String>, done: (Int) -> Unit) {
         val all = cards(nodes, list)
         val cards = all.filter { it.key !in skip && norm(it.name) !in skip }
         if (cards.isEmpty()) {
             nextScrollPx = list?.height()
-            lastDump = dump(nodes, cards, emptyList())
             busy = false; done(0); return
         }
-        // OCR só na faixa dos cards a ler (imagem menor = mais rápido)
-        val top = (cards.minOf { it.box.top } - 4).coerceAtLeast(0)
-        val bottom = cards.maxOf { it.box.bottom }.coerceAtMost(bmp.height)
-        val crop = if (bottom - top > 40) Bitmap.createBitmap(bmp, 0, top, bmp.width, bottom - top) else bmp
-        val offset = if (crop === bmp) 0 else top
+        // A foto pode ter outra resolução que a tela (ex.: resolução reduzida nas configurações):
+        // converte tudo para a mesma escala antes de recortar e ler.
+        val screen = (getSystemService(WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+        val sx = bmp.width.toFloat() / screen.width().coerceAtLeast(1)
+        val sy = bmp.height.toFloat() / screen.height().coerceAtLeast(1)
+        val bandTop = ((cards.minOf { it.nameTop } - dp(40)) * sy).toInt().coerceIn(0, bmp.height - 1)
+        val bandBottom = ((cards.maxOf { it.box.bottom } + dp(24)) * sy).toInt().coerceIn(bandTop + 1, bmp.height)
+        val crop = Bitmap.createBitmap(bmp, 0, bandTop, bmp.width, bandBottom - bandTop)
+        fun toScreen(b: Rect) = Rect((b.left / sx).toInt(), ((b.top + bandTop) / sy).toInt(), (b.right / sx).toInt(), ((b.bottom + bandTop) / sy).toInt())
+
         recognizer.process(InputImage.fromBitmap(crop, 0))
             .addOnSuccessListener { text ->
-                val words = text.textBlocks.flatMap { it.lines }.filter { abs(it.angle) < 8f }.flatMap { l ->
-                    l.elements.mapNotNull { e -> e.boundingBox?.let { b -> Word(e.text, Rect(b.left, b.top + offset, b.right, b.bottom + offset)) } }
+                val lines = text.textBlocks.flatMap { it.lines }.filter { abs(it.angle) < 8f }
+                val oLines = lines.mapNotNull { l -> l.boundingBox?.let { OLine(l.text, toScreen(it)) } }
+                val words = lines.flatMap { l ->
+                    l.elements.mapNotNull { e -> e.boundingBox?.let { b -> Word(e.text, toScreen(b)) } }
                 }.filterNot { WATERMARK.matches(it.text.trim(',', '.')) }
                 val found = mutableListOf<Delivery>()
                 val read = mutableListOf<String>()
                 var firstUnread: Card? = null
                 for (c in cards) {
-                    val addr = addressIn(c.box, words)
-                    read += "${c.name} (${c.count}) -> $addr"
+                    // ÂNCORA: acha o nome do cliente na foto e lê o endereço logo abaixo dele
+                    val anchor = findName(c, oLines)
+                    val box = if (anchor != null) {
+                        val dy = anchor.r.bottom - c.box.top
+                        Rect(c.box.left, anchor.r.bottom, c.box.right, c.box.bottom + dy)
+                    } else c.box
+                    val addr = addressIn(box, words)
+                    read += "${c.name} (${c.count}) -> $addr" + if (anchor == null) "  [sem âncora]" else ""
                     val d = Address.split(addr, c.name, c.count)
                     if (d != null) { found += d; rememberName(c) }
-                    else if (c.complete) {
-                        // estava inteiro na tela e mesmo assim não deu para ler: NÃO descarta — guarda para conferir
+                    else if (c.complete && anchor != null && addr.any { it.isDigit() } && addr.count { it.isLetter() } >= 8) {
+                        // card achado e inteiro, mas o fim do endereço não deu para ler: guarda para conferir
                         found += Address.loose(addr, c.name, c.count); rememberName(c)
                         read[read.size - 1] = read.last() + "  [parcial: conferir]"
                     }
@@ -370,13 +384,22 @@ class ReaderService : AccessibilityService() {
             .addOnFailureListener { busy = false; done(0) }
     }
 
-    // nomes lidos nas últimas páginas (os cards que se repetem entre uma página e outra não são lidos de novo)
-    private val recent = ArrayDeque<MutableSet<String>>()
-    @Synchronized private fun recentNames(): Set<String> = recent.flatten().toSet()
-    @Synchronized private fun rememberName(c: Card) { if (recent.isEmpty()) recent.addLast(mutableSetOf()); recent.last() += c.key }
-    @Synchronized private fun newPage() { recent.addLast(mutableSetOf()); while (recent.size > 3) recent.removeFirst() }
-
-    private fun fullPage(root: AccessibilityNodeInfo): Int? = listRect(root)?.let { it.height() - dp(8) }
+    /** Linha da foto que corresponde ao nome do cliente (tolera erro de leitura), perto de onde o card está. */
+    private fun findName(c: Card, lines: List<OLine>): OLine? {
+        val want = norm(c.name).replace(" ", "")
+        if (want.length < 2) return null
+        val near = lines.filter { abs(it.r.centerY() - (c.nameTop + c.box.top) / 2) < dp(120) }
+        return near.map { l ->
+            val got = norm(l.text.replace(Regex("[(\\[{]\\s*\\w{0,3}\\s*[)\\]}]?\\s*\\S?$"), "")).replace(" ", "")
+            val r = when {
+                got.isEmpty() -> 0.0
+                got == want -> 1.0
+                got.startsWith(want) || want.startsWith(got) && got.length >= 3 -> 0.9
+                else -> Same.ratio(got, want)
+            }
+            l to r
+        }.filter { it.second >= 0.7 }.maxByOrNull { it.second }?.first
+    }
 
     /** Junta as palavras dentro da área do endereço, linha por linha, na ordem da tela. */
     private fun addressIn(box: Rect, words: List<Word>): String {

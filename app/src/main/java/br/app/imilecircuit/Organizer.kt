@@ -207,6 +207,48 @@ object Organizer {
         p.edit().putStringSet("juntar", set).putStringSet("separar", sep).apply()
     }
 
+    // ---------------------------------------------------------------- sugestões para você confirmar
+
+    data class Suggestion(val a: Stop, val b: Stop, val why: String)
+
+    /**
+     * Pares que PARECEM ser o mesmo lugar, mas não são certos o bastante para juntar sozinho:
+     *  - mesmo número e rua parecida (escrita diferente: "Est. Pirajussara" x "Estrada Pirajussara-Valo Velho");
+     *  - mesma rua e número quase igual (provável erro de leitura: 162 x 152).
+     * Você confirma "Juntar" ou "Não"; a resposta fica guardada.
+     */
+    fun suggestions(ctx: Context, stops: List<Stop>): List<Suggestion> {
+        val rejected = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).getStringSet("nao_juntar", emptySet())!!
+        val out = mutableListOf<Pair<Suggestion, Double>>()
+        val keyed = stops.map { st -> st to st.clients.first().second }
+        for (i in keyed.indices) for (j in 0 until i) {
+            val (sa, na) = keyed[i]; val (sb, nb) = keyed[j]
+            if (pairKey(sa, sb) in rejected) continue
+            if (!sameCity(na, nb)) continue
+            val x = na.skey.replace(" ", ""); val y = nb.skey.replace(" ", "")
+            if (x.isEmpty() || y.isEmpty()) continue
+            val streetR = if (x == y) 1.0 else Same.ratio(x, y)
+            val containsStreet = x.length >= 6 && y.length >= 6 && (x.contains(y) || y.contains(x))
+            when {
+                sa.number.isNotEmpty() && sa.number == sb.number && (streetR in 0.6..0.879 || containsStreet) && streetR < 0.88 ->
+                    out += Suggestion(sa, sb, "Mesmo número, rua escrita diferente") to streetR
+                streetR >= 0.88 && sa.number.isNotEmpty() && sb.number.isNotEmpty() && sa.number != sb.number &&
+                    sa.number.length == sb.number.length && Same.ratio(sa.number, sb.number) >= 0.66 ->
+                    out += Suggestion(sa, sb, "Mesma rua, número quase igual (pode ser erro de leitura)") to streetR - 0.1
+            }
+        }
+        return out.sortedByDescending { it.second }.map { it.first }.take(8)
+    }
+
+    private fun pairKey(a: Stop, b: Stop) = listOf(a.places.minOrNull() ?: "", b.places.minOrNull() ?: "").sorted().joinToString("§")
+
+    /** "Não é a mesma parada": não sugere mais este par. */
+    fun reject(ctx: Context, a: Stop, b: Stop) {
+        val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
+        val set = p.getStringSet("nao_juntar", emptySet())!!.toMutableSet().apply { add(pairKey(a, b)) }
+        p.edit().putStringSet("nao_juntar", set).apply()
+    }
+
     /** Corrige o endereço de uma parada (rua e número). Vale para todos os clientes dela e fica na memória. */
     fun correct(ctx: Context, st: Stop, street: String, number: String) {
         st.clients.forEach { (d, n) ->

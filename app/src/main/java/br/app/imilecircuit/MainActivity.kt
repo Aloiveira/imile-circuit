@@ -213,6 +213,46 @@ class MainActivity : Activity() {
     private lateinit var chipAll: TextView
     private lateinit var chipReview: TextView
     private lateinit var paradasEmpty: TextView
+    private lateinit var suggestBox: LinearLayout
+
+    /** Bloco "Mesma parada?": pares parecidos para você confirmar. */
+    private fun renderSuggestions() {
+        suggestBox.removeAllViews()
+        val list = Organizer.suggestions(this, stops)
+        if (list.isEmpty()) return
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(C.orangeSoft, 20, Color.parseColor("#FFD9B8"), 1)
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+        }
+        c.addView(label("Mesma parada?", 16f, C.orangeInk, true))
+        c.addView(label("Estes pares parecem ser o mesmo lugar. Confirme para o Excel sair certo.", 12f, C.orangeInk).apply { setPadding(0, dp(3), 0, dp(6)) })
+        list.forEach { sg ->
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 14); setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            fun line(st: Organizer.Stop) = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(2))
+                addView(label("${stopNo[st] ?: ""}", 11f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.primary, 99) }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                addView(label(st.title, 14f, C.ink, true).apply { setPadding(dp(8), 0, 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(label("${st.packages} pac.", 12f, C.mute))
+            }
+            r.addView(line(sg.a)); r.addView(line(sg.b))
+            r.addView(label(sg.why, 11.5f, C.mute).apply { setPadding(0, dp(4), 0, dp(8)) })
+            val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            btns.addView(label("Juntar", 14f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = touchable(rounded(C.primary, 12)); setPadding(0, dp(10), 0, dp(10)); isClickable = true
+                setOnClickListener { Organizer.merge(this@MainActivity, sg.a, sg.b); refresh() }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            btns.addView(label("Não", 14f, C.ink, true).apply {
+                gravity = Gravity.CENTER; background = touchable(rounded(Color.WHITE, 12, C.line, 1), Color.argb(30, 0, 0, 0)); setPadding(0, dp(10), 0, dp(10)); isClickable = true
+                setOnClickListener { Organizer.reject(this@MainActivity, sg.a, sg.b); refresh() }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(btns)
+            c.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        suggestBox.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+    }
 
     private fun buildParadas(): View {
         val head = LinearLayout(this).apply {
@@ -226,6 +266,8 @@ class MainActivity : Activity() {
         chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; refresh() } }
         chips.addView(chipAll); chips.addView(chipReview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         head.addView(chips)
+        suggestBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        head.addView(suggestBox)
         head.addView(label("Toque numa parada para corrigir o endereço, juntar, separar ou remover. O número da parada vai como ID no Circuit.", 12f, C.mute)
             .apply { setPadding(dp(2), dp(6), dp(2), dp(6)); setLineSpacing(0f, 1.2f) })
         paradasEmpty = label("Nenhuma parada ainda. Use a guia Coleta para ler a lista do app de entregas.", 14f, C.mute).apply {
@@ -670,17 +712,17 @@ class MainActivity : Activity() {
 
     /** Ações da parada: juntar com outra, separar, remover. */
     private fun stopActions(st: Organizer.Stop) {
-        val opts = arrayOf("Corrigir endereço…", "Juntar com outra parada…", "Separar (cada número vira uma parada)", "Remover esta parada")
-        AlertDialog.Builder(this).setTitle(st.title).setItems(opts) { _, which ->
-            when (which) {
-                0 -> correctStop(st)
-                1 -> chooseMerge(st)
-                2 -> { Organizer.separate(this, st); refresh() }
-                3 -> AlertDialog.Builder(this).setTitle("Remover parada?").setMessage("${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
+        val no = stopNo[st] ?: 0
+        sheet("Parada $no", st.title, listOf(
+            SheetItem("Corrigir endereço", "Rua e número; o app lembra da correção", iconRes = R.drawable.ic_pin, tint = C.orange) { correctStop(st) },
+            SheetItem("Juntar com outra parada", "Mesmo prédio ou condomínio", iconRes = R.drawable.ic_list, tint = C.primary) { chooseMerge(st) },
+            SheetItem("Separar", "Cada número vira uma parada", iconRes = R.drawable.ic_scan, tint = C.primary) { Organizer.separate(this, st); refresh() },
+            SheetItem("Remover esta parada", "${st.clients.size} cliente(s), ${st.packages} pacote(s)", iconRes = R.drawable.ic_delete, tint = C.danger, titleColor = C.danger) {
+                AlertDialog.Builder(this).setTitle("Remover parada?").setMessage("${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
                     .setPositiveButton("Remover") { _, _ -> Store.removeAll(this, st.clients.map { it.first }); refresh() }
                     .setNegativeButton("Cancelar", null).show()
             }
-        }.show()
+        ))
     }
 
     /** Corrige rua e número; o app lembra a correção nas próximas listas. */
@@ -703,14 +745,16 @@ class MainActivity : Activity() {
 
     /** Lista as outras paradas (as da mesma rua primeiro) para juntar. */
     private fun chooseMerge(st: Organizer.Stop) {
-        val others = stops.filter { it !== st }.sortedBy { if (norm(it.street) == norm(st.street)) 0 else 1 }
+        val sameStreet = { o: Organizer.Stop -> norm(o.street) == norm(st.street) }
+        val others = stops.filter { it !== st }.sortedWith(compareBy({ if (sameStreet(it)) 0 else 1 }, { stopNo[it] ?: 0 }))
         if (others.isEmpty()) return
-        AlertDialog.Builder(this).setTitle("Juntar \"${st.title}\" com:")
-            .setItems(others.map { "${it.title}  (${it.packages} pac.)" }.toTypedArray()) { _, i ->
-                Organizer.merge(this, st, others[i]); refresh()
+        sheet("Juntar com qual parada?", st.title, others.map { o ->
+            SheetItem(o.title, listOf(o.district, "${o.packages} pac.", if (sameStreet(o)) "mesma rua" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                badge = "${stopNo[o] ?: ""}", badgeColor = if (sameStreet(o)) C.orange else C.primary) {
+                Organizer.merge(this, st, o); refresh()
                 Toast.makeText(this, "Paradas juntadas. O PackRota vai lembrar disso.", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Cancelar", null).show()
+        }, searchable = true)
     }
 
     private fun refresh() {
@@ -740,6 +784,7 @@ class MainActivity : Activity() {
         chipReview.setTextColor(if (onlyReview) Color.WHITE else C.ink)
         paradasEmpty.text = if (onlyReview && stops.isNotEmpty()) "Nada para revisar. Tudo certo!" else "Nenhuma parada ainda. Use a guia Coleta para ler a lista do app de entregas."
         paradasEmpty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        if (currentTab == 1) renderSuggestions()
         adapter.notifyDataSetChanged()
 
         if (currentTab == 2) renderBipagem()
@@ -781,16 +826,95 @@ class MainActivity : Activity() {
     }
 
     private fun chooseDeliveryApp(openAfter: Boolean, then: (() -> Unit)? = null) {
-        val apps = launcherApps()
-        AlertDialog.Builder(this)
-            .setTitle("Qual é o seu app de entregas?")
-            .setItems(apps.map { it.label }.toTypedArray()) { _, i ->
-                prefs.edit().putString("app_entregas", apps[i].pkg).apply()
+        val current = prefs.getString("app_entregas", null)
+        val apps = launcherApps().sortedBy { if (it.pkg == current) 0 else 1 }
+        sheet("Qual é o seu app de entregas?", "O PackRota abre e lê este app", apps.map { a ->
+            SheetItem(a.label, if (a.pkg == current) "Selecionado" else null,
+                icon = runCatching { packageManager.getApplicationIcon(a.pkg) }.getOrNull(), check = a.pkg == current) {
+                prefs.edit().putString("app_entregas", a.pkg).apply()
                 refresh()
                 if (openAfter) openDeliveryApp(askIfUnknown = false)
                 then?.invoke()
             }
-            .setNegativeButton("Cancelar", null).show()
+        }, searchable = true)
+    }
+
+    // ---------------- painel bonito (substitui as listas padrão do Android) ----------------
+    private class SheetItem(
+        val title: String, val sub: String? = null,
+        val icon: android.graphics.drawable.Drawable? = null, val iconRes: Int = 0, val tint: Int = C.primary,
+        val badge: String? = null, val badgeColor: Int = C.primary, val titleColor: Int = C.ink, val check: Boolean = false,
+        val onClick: () -> Unit
+    )
+
+    private fun sheet(title: String, subtitle: String?, items: List<SheetItem>, searchable: Boolean = false) {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val r = dp(26).toFloat()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            setPadding(dp(18), dp(10), dp(18), dp(18))
+        }
+        root.addView(View(this).apply { background = rounded(C.line, 99) },
+            LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14) })
+        root.addView(label(title, 19f, C.ink, true))
+        if (!subtitle.isNullOrBlank()) root.addView(label(subtitle, 13f, C.mute).apply { setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun render(q: String) {
+            listBox.removeAllViews()
+            val nq = norm(q)
+            items.filter { nq.isEmpty() || norm(it.title + " " + (it.sub ?: "") + " " + (it.badge ?: "")).contains(nq) }.forEach { it2 ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(10), dp(10), dp(10)); isClickable = true
+                    background = touchable(rounded(if (it2.check) C.orangeSoft else Color.TRANSPARENT, 16), Color.argb(30, 255, 122, 26))
+                    setOnClickListener { dialog.dismiss(); it2.onClick() }
+                }
+                when {
+                    it2.icon != null -> row.addView(ImageView(this).apply { setImageDrawable(it2.icon) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+                    it2.badge != null -> row.addView(label(it2.badge, 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(it2.badgeColor, 99) }, LinearLayout.LayoutParams(dp(36), dp(36)))
+                    it2.iconRes != 0 -> row.addView(FrameLayout(this).apply {
+                        background = rounded(Color.argb(28, Color.red(it2.tint), Color.green(it2.tint), Color.blue(it2.tint)), 14)
+                        addView(icon(it2.iconRes, it2.tint, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+                    }, LinearLayout.LayoutParams(dp(42), dp(42)))
+                }
+                val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
+                tx.addView(label(it2.title, 15.5f, it2.titleColor, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                if (!it2.sub.isNullOrBlank()) tx.addView(label(it2.sub, 12.5f, C.mute).apply { setPadding(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                row.addView(tx, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (it2.check) row.addView(icon(R.drawable.ic_check, C.orange, 22))
+                listBox.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+            }
+            if (listBox.childCount == 0) listBox.addView(label("Nada encontrado.", 14f, C.mute).apply { setPadding(dp(10), dp(16), dp(10), dp(16)) })
+        }
+        if (searchable && items.size > 6) {
+            root.addView(android.widget.EditText(this).apply {
+                hint = "Buscar…"; textSize = 15f; setSingleLine()
+                background = rounded(C.bg, 14); setPadding(dp(14), dp(12), dp(14), dp(12))
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun afterTextChanged(e: android.text.Editable?) { render(e?.toString() ?: "") }
+                })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        }
+        render("")
+        val maxH = (resources.displayMetrics.heightPixels * 0.62f).toInt()
+        root.addView(object : android.widget.ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
+        }.apply { addView(listBox) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        root.addView(label("Cancelar", 15f, C.mute, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(4)); isClickable = true; setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setDimAmount(0.45f)
+        }
+        dialog.show()
     }
 
 
