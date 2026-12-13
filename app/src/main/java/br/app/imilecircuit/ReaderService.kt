@@ -6,13 +6,16 @@ import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -23,75 +26,96 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlin.math.abs
 
 /**
- * Leitura direta: lê o TEXTO do app de entregas pela acessibilidade do Android (sem OCR, sem gravar a tela).
- * - Enquanto você rola a lista, lê sozinho o que aparece.
- * - Tocando na bolha, volta ao topo e desce a lista inteira, coletando todas as entregas.
+ * PackRota — leitor de entregas.
+ *
+ * Como lê cada entrega:
+ *  1. Pela ACESSIBILIDADE pega, sem erro, o nome do cliente com a quantidade de pacotes ("Maria (1)")
+ *     e a posição de cada card na tela (do nome até as etiquetas LM / D2D / No Task).
+ *  2. Tira uma foto da tela (sem gravar a tela) e lê com OCR SÓ a área do endereço de cada card.
+ *  3. Só aceita card inteiro na tela e endereço completo (até "Cidade,Estado").
+ *
+ * Varredura: volta ao topo e desce MEIA tela por vez (cada card aparece inteiro ao menos uma vez),
+ * esperando a lista parar de mexer antes de ler. Para sozinho no fim da lista.
  */
 class ReaderService : AccessibilityService() {
 
     companion object {
         @Volatile var running = false
-        /** Último texto lido da tela, para diagnóstico. */
         @Volatile var lastDump = ""
 
         fun isEnabled(ctx: Context): Boolean {
             val on = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
             val cn = ComponentName(ctx, ReaderService::class.java)
-            return on.split(':').any {
-                it.equals(cn.flattenToString(), true) || it.equals(cn.flattenToShortString(), true)
-            }
+            return on.split(':').any { it.equals(cn.flattenToString(), true) || it.equals(cn.flattenToShortString(), true) }
         }
+
+        private val BIDI = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]")
+        private val NAME = Regex("^(.+?)\\s*[(（]\\s*(\\d{1,4})\\s*[)）]\\s*$")
+        private val NOT_NAME = Regex("^(todos|pendente|entregue|conclu|falh|m[aã]o sobre|pedido|anormal|insucesso)", RegexOption.IGNORE_CASE)
+        private val TAG = Regex("^(LM|D2D|No\\s*Task|Notas|SLA|COD|\\d+([.,]\\d+)?\\s*km)\\b", RegexOption.IGNORE_CASE)
+        private val WATERMARK = Regex("^(D?\\d{5,}|v?\\d+\\.\\d+(\\.\\d+)?|\\d{2,4}-\\d{1,2}(-\\d{1,2})?)$", RegexOption.IGNORE_CASE)
+        private val ICON = Regex("^[(\\[{].{0,2}[)\\]}]?$|^.{0,2}[)\\]}]$|^[^\\p{L}\\d]+$")   // alfinete lido como "(e)", "(2", "©"...
+        private val TOTAL = Regex("Total\\s*:?\\s*(\\d{1,5})", RegexOption.IGNORE_CASE)
     }
 
+    private data class TextNode(val text: String, val r: Rect)
+    private data class Card(val name: String, val count: Int, val box: Rect)
+    private data class Word(val text: String, val r: Rect)
+
     private val main = Handler(Looper.getMainLooper())
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var deliveryPkg: String? = null
+
+    // estado da leitura
+    private var busy = false
+    private var scanning = false
+    private var steps = 0
+    private var sameCount = 0
+    private var lastSig = ""
+    private var scanNew = 0
+    private var total: Int? = null
+    private var lastMoveAt = 0L
+    private val passive = Runnable {
+        if (!scanning && overlay != null) capture { n -> if (n > 0) { bubble?.flash(); say("+$n " + if (n == 1) "entrega" else "entregas") } }
+    }
 
     // bolha
     private var overlay: View? = null
     private var bubble: BubbleView? = null
     private var feedback: TextView? = null
-    private var lp: WindowManager.LayoutParams? = null
     private val hideFeedback = Runnable { feedback?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction { feedback?.visibility = View.GONE }?.start() }
-
-    // varredura
-    private var scanning = false
-    private var phase = 0            // 0 = subindo ao topo, 1 = descendo e lendo
-    private var steps = 0
-    private var sameCount = 0
-    private var lastSig = ""
-    private var scanNew = 0
-    private val passiveRead = Runnable { if (!scanning) readNow(showNew = true) }
 
     override fun onServiceConnected() {
         running = true
-        deliveryPkg = getSharedPreferences("config", MODE_PRIVATE).getString("app_entregas", null)
+        deliveryPkg = prefsPkg()
     }
+
+    private fun prefsPkg() = getSharedPreferences("config", MODE_PRIVATE).getString("app_entregas", null)
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null) return
         val pkg = e.packageName?.toString() ?: return
         if (pkg == packageName) {
-            // o próprio PackRota abriu: esconde a bolha
             if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { stopScan(null); hideOverlay() }
             return
         }
-        deliveryPkg = getSharedPreferences("config", MODE_PRIVATE).getString("app_entregas", deliveryPkg)
+        deliveryPkg = prefsPkg() ?: deliveryPkg
         val target = deliveryPkg ?: return
-
-        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (pkg == target) showOverlay()
-            else if (!pkg.startsWith("com.android.systemui") && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) {
-                stopScan(null); hideOverlay()
+        if (pkg == target) {
+            if (overlay == null) showOverlay()
+            if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                lastMoveAt = SystemClock.uptimeMillis()
+                if (!scanning) { main.removeCallbacks(passive); main.postDelayed(passive, 700) }
             }
-        }
-        if (pkg == target && overlay == null) showOverlay()
-        // leitura passiva enquanto a pessoa rola a lista
-        if (pkg == target && !scanning &&
-            (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
-            main.removeCallbacks(passiveRead)
-            main.postDelayed(passiveRead, 450)
+        } else if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !pkg.startsWith("com.android.systemui") && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) {
+            stopScan(null); hideOverlay()
         }
     }
 
@@ -104,71 +128,153 @@ class ReaderService : AccessibilityService() {
         super.onDestroy()
     }
 
-    // ---------------- leitura ----------------
+    // ======================= estrutura da tela (acessibilidade) =======================
 
-    /** Lê o que está na tela agora; devolve quantas entregas novas entraram. */
-    private fun readNow(showNew: Boolean): Int {
-        val root = rootInActiveWindow ?: return 0
-        if (root.packageName?.toString() != deliveryPkg) return 0
-        val pieces = mutableListOf<OcrLine>()
-        collect(root, pieces)
-        lastDump = pieces.joinToString("\n") { "[${it.left},${it.top},${it.bottom}] ${it.text}" }
-        val found = Parser.parse(pieces)
-        val novas = Store.add(this, found)
-        updateCount()
-        if (showNew && novas > 0) { bubble?.flash(); say("+$novas " + if (novas == 1) "entrega" else "entregas") }
-        return novas
+    private fun textNodes(root: AccessibilityNodeInfo): List<TextNode> {
+        val out = mutableListOf<TextNode>()
+        fun walk(n: AccessibilityNodeInfo?): Boolean {
+            if (n == null) return false
+            var child = false
+            for (i in 0 until n.childCount) if (walk(n.getChild(i))) child = true
+            if (child || !n.isVisibleToUser) return child
+            val t = (n.text ?: n.contentDescription)?.toString()?.replace(BIDI, "")?.trim().orEmpty()
+            if (t.isEmpty()) return false
+            val r = Rect(); n.getBoundsInScreen(r)
+            if (r.height() <= 0) return false
+            out += TextNode(t.replace('\n', ' '), r)
+            return true
+        }
+        walk(root)
+        return out
     }
 
-    /**
-     * Junta os textos visíveis com a posição na tela. Usa o texto dos "filhos" quando existir
-     * (para não repetir), e quebra textos de várias linhas em linhas separadas.
-     */
-    private fun collect(n: AccessibilityNodeInfo?, out: MutableList<OcrLine>): Boolean {
-        if (n == null) return false
-        var childHad = false
-        for (i in 0 until n.childCount) {
-            if (collect(n.getChild(i), out)) childHad = true
+    /** Área da lista (abaixo do cabeçalho fixo). */
+    private fun listRect(root: AccessibilityNodeInfo): Rect? =
+        biggestScrollable(root)?.let { node -> Rect().also { node.getBoundsInScreen(it) } }
+
+    /** Cards inteiros na tela: nome (n) ... até a primeira etiqueta antes do próximo nome. */
+    private fun cards(nodes: List<TextNode>, list: Rect?): List<Card> {
+        val w = resources.displayMetrics.widthPixels
+        val names = nodes.mapNotNull { n ->
+            if (NOT_NAME.containsMatchIn(n.text)) return@mapNotNull null
+            val m = NAME.find(n.text) ?: return@mapNotNull null
+            Triple(m.groupValues[1].trim(), m.groupValues[2].toInt(), n.r)
+        }.filter { list == null || it.third.top >= list.top }      // nome escondido sob o cabeçalho não conta
+            .sortedBy { it.third.top }
+        val tags = nodes.filter { TAG.containsMatchIn(it.text) }
+        val out = mutableListOf<Card>()
+        names.forEachIndexed { i, t ->
+            val r = t.third
+            val nextTop = names.getOrNull(i + 1)?.third?.top
+            val tag = tags.filter { it.r.top >= r.bottom - 4 && (nextTop == null || it.r.top < nextTop) }.minByOrNull { it.r.top }
+            val bottom = tag?.r?.top ?: nextTop ?: return@forEachIndexed   // card cortado no fim da tela
+            if (list != null && bottom > list.bottom) return@forEachIndexed
+            if (bottom - r.bottom < 20) return@forEachIndexed
+            out += Card(t.first, t.second, Rect(r.left - 10, r.bottom, w, bottom))
         }
-        if (childHad || !n.isVisibleToUser) return childHad
-        val raw = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
-        if (raw.isEmpty()) return false
-        val r = Rect(); n.getBoundsInScreen(r)
-        if (r.height() <= 0) return false
-        val parts = mutableListOf<String>()
-        for (line in raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }) {
-            // "(1)" sozinho numa linha pertence ao nome de cima
-            if (parts.isNotEmpty() && Regex("^[(\\[]\\s*\\d{1,3}\\s*[)\\]]$").matches(line)) parts[parts.size - 1] += " $line"
-            else parts += line
-        }
-        if (parts.size == 1) {
-            out += OcrLine(parts[0], r.left, r.top, r.bottom, 0f)
-        } else {
-            // várias linhas num único bloco (comum em apps Flutter): distribui as linhas na altura do bloco
-            val step = r.height().toFloat() / parts.size
-            parts.forEachIndexed { k, t ->
-                val top = (r.top + k * step).toInt()
-                out += OcrLine(t, r.left, top, (top + step).toInt(), 0f)
+        return out
+    }
+
+    private fun signature(nodes: List<TextNode>) =
+        nodes.filter { NAME.containsMatchIn(it.text) && !NOT_NAME.containsMatchIn(it.text) }.joinToString("|") { it.text }
+
+    // ======================= foto da tela + OCR do endereço =======================
+
+    /** Lê a tela atual. Chama done(entregas novas). */
+    private fun capture(done: (Int) -> Unit) {
+        if (busy) { done(0); return }
+        busy = true
+        overlay?.alpha = 0f                      // a bolha não pode cobrir o texto
+        main.postDelayed({ shoot(done, 0) }, 90)
+    }
+
+    private fun shoot(done: (Int) -> Unit, tries: Int) {
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(res: ScreenshotResult) {
+                overlay?.alpha = 1f
+                val root = rootInActiveWindow
+                val nodes = if (root != null && root.packageName?.toString() == deliveryPkg) textNodes(root) else emptyList()
+                val list = root?.let { listRect(it) }
+                val hb = res.hardwareBuffer
+                val bmp = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                hb.close()
+                if (bmp == null) { busy = false; done(0); return }
+                process(bmp, nodes, list, done)
             }
+
+            override fun onFailure(code: Int) {
+                if (tries < 4) main.postDelayed({ shoot(done, tries + 1) }, 350)
+                else { overlay?.alpha = 1f; busy = false; done(0) }
+            }
+        })
+    }
+
+    private fun process(bmp: Bitmap, nodes: List<TextNode>, list: Rect?, done: (Int) -> Unit) {
+        TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
+        val cards = cards(nodes, list)
+        if (cards.isEmpty()) {
+            lastDump = dump(nodes, cards, emptyList())
+            busy = false; done(0); return
         }
-        return true
+        recognizer.process(InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener { text ->
+                val words = text.textBlocks.flatMap { it.lines }.filter { abs(it.angle) < 8f }.flatMap { l ->
+                    l.elements.mapNotNull { e -> e.boundingBox?.let { Word(e.text, it) } }
+                }.filterNot { WATERMARK.matches(it.text.trim(',', '.')) }
+                val found = mutableListOf<Delivery>()
+                val read = mutableListOf<String>()
+                for (c in cards) {
+                    val addr = addressIn(c.box, words)
+                    read += "${c.name} (${c.count}) -> $addr"
+                    Address.split(addr, c.name, c.count)?.let { found += it }
+                }
+                lastDump = dump(nodes, cards, read)
+                val n = Store.add(this, found)
+                updateCount()
+                busy = false
+                done(n)
+            }
+            .addOnFailureListener { busy = false; done(0) }
     }
 
-    private fun signature(): String {
-        val root = rootInActiveWindow ?: return ""
-        val pieces = mutableListOf<OcrLine>()
-        collect(root, pieces)
-        return pieces.joinToString("|") { it.text }
+    /** Junta as palavras dentro da área do endereço, linha por linha, na ordem da tela. */
+    private fun addressIn(box: Rect, words: List<Word>): String {
+        val inside = words.filter { it.r.centerY() in box.top..box.bottom && it.r.centerX() >= box.left }
+        if (inside.isEmpty()) return ""
+        val h = inside.map { it.r.height() }.sorted()[inside.size / 2].coerceAtLeast(8)
+        val rows = mutableListOf<MutableList<Word>>()
+        for (w in inside.sortedBy { it.r.centerY() }) {
+            val row = rows.lastOrNull()
+            if (row != null && abs(w.r.centerY() - row.map { it.r.centerY() }.average()) < h * 0.6) row += w else rows += mutableListOf(w)
+        }
+        val lines = mutableListOf<String>()
+        for (row in rows) {
+            val t = row.sortedBy { it.r.left }.map { it.text }.toMutableList()
+            // ícones (alfinete, copiar) lidos como uma letra solta
+            while (t.isNotEmpty() && ((t.first().length == 1 && !t.first()[0].isDigit()) || ICON.matches(t.first()))) t.removeAt(0)
+            while (t.isNotEmpty() && t.last().length == 1 && !t.last()[0].isDigit()) t.removeAt(t.size - 1)
+            val s = t.joinToString(" ")
+            if (TAG.containsMatchIn(s)) break      // chegou nas etiquetas
+            if (s.isNotBlank()) lines += s
+        }
+        return lines.joinToString(" ")
     }
 
-    // ---------------- varredura automática ----------------
+    private fun dump(nodes: List<TextNode>, cards: List<Card>, read: List<String>) = buildString {
+        append("PackRota diagnóstico v2\n")
+        append("cards: ${cards.size}  total: ${total ?: "?"}\n")
+        read.forEach { append("LIDO: ").append(it).append('\n') }
+        nodes.filterNot { WATERMARK.matches(it.text) }.forEach { append("[${it.r.left},${it.r.top},${it.r.bottom}] ${it.text}\n") }
+    }
+
+    // ======================= varredura automática =======================
 
     private fun startScan() {
         if (scanning) { stopScan("Leitura parada"); return }
-        scanning = true; phase = 0; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0
+        scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0
         bubble?.auto = true
-        say("Voltando ao topo da lista…")
-        main.postDelayed({ step() }, 200)
+        say("Indo para o topo da lista…")
+        goTop()
     }
 
     private fun stopScan(msg: String?) {
@@ -178,52 +284,93 @@ class ReaderService : AccessibilityService() {
         msg?.let { say(it) }
     }
 
-    private fun step() {
+    private fun currentSig(): String {
+        val root = rootInActiveWindow ?: return ""
+        if (root.packageName?.toString() != deliveryPkg) return ""
+        return signature(textNodes(root))
+    }
+
+    /** Sobe até o topo (rápido), até a lista parar de mudar. */
+    private fun goTop() {
         if (!scanning) return
         val root = rootInActiveWindow
         if (root == null || root.packageName?.toString() != deliveryPkg) { stopScan("Leitura parada: saiu do app"); return }
-        steps++
-        if (steps > 400) { stopScan("Leitura encerrada (lista muito longa)"); return }
-
-        if (phase == 0) {
-            // sobe até o topo (até a tela parar de mudar)
-            val sig = signature()
-            if (sig == lastSig) sameCount++ else sameCount = 0
-            lastSig = sig
-            if (sameCount >= 2 || steps > 80) {
-                phase = 1; sameCount = 0; lastSig = ""
-                say("Lendo a lista…")
-                main.postDelayed({ step() }, 500); return
-            }
-            scroll(forward = false)
-            main.postDelayed({ step() }, 380); return
-        }
-
-        // desce lendo
-        scanNew += readNow(showNew = false)
-        say("$scanNew novas · ${Store.all(this).size} no total")
-        val sig = signature()
+        val sig = currentSig()
         if (sig == lastSig) sameCount++ else sameCount = 0
         lastSig = sig
-        if (sameCount >= 2) {
-            stopScan("Pronto! $scanNew entregas novas")
-            bubble?.flash()
+        steps++
+        if (sameCount >= 2 || steps > 120) {
+            sameCount = 0; lastSig = ""; steps = 0
+            say("Lendo a lista…")
+            waitSettle { readPage() }
             return
         }
-        scroll(forward = true)
-        main.postDelayed({ step() }, 750)
+        val list = biggestScrollable(root)
+        if (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) swipe(up = false, fast = true) {}
+        main.postDelayed({ goTop() }, 260)
     }
 
-    /** Rola a lista: primeiro pela ação de acessibilidade; se o app não aceitar, com um gesto de arrastar. */
-    private fun scroll(forward: Boolean) {
-        val list = rootInActiveWindow?.let { biggestScrollable(it) }
-        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        if (list != null && list.performAction(action)) return
+    /** Lê a página, desce meia tela, espera assentar, repete. */
+    private fun readPage() {
+        if (!scanning) return
+        capture { n ->
+            if (!scanning) return@capture
+            scanNew += n
+            val pacotes = Store.all(this).sumOf { it.count.coerceAtLeast(1) }
+            say(total?.let { "Lendo… $pacotes de $it pacotes" } ?: "Lendo… $pacotes pacotes")
+            val sig = currentSig()
+            if (sig.isNotEmpty() && sig == lastSig) sameCount++ else sameCount = 0
+            lastSig = sig
+            steps++
+            if (sameCount >= 2 || steps > 600) {
+                stopScan(total?.let { "Pronto! $pacotes de $it pacotes" } ?: "Pronto! $scanNew entregas novas")
+                bubble?.flash()
+                return@capture
+            }
+            swipe(up = true, fast = false) { waitSettle { readPage() } }
+        }
+    }
+
+    /** Espera a lista parar de mexer (sem tempo fixo longo). */
+    private fun waitSettle(then: () -> Unit) {
+        val start = SystemClock.uptimeMillis()
+        lateinit var check: Runnable
+        check = Runnable {
+            val now = SystemClock.uptimeMillis()
+            if ((now - lastMoveAt > 220 && now - start > 150) || now - start > 1400) then()
+            else main.postDelayed(check, 60)
+        }
+        main.postDelayed(check, 100)
+    }
+
+    /**
+     * Arrasta a lista. Lento = meia tela e "segura" no fim, para a lista não sair deslizando
+     * (assim nenhum card é pulado). Rápido = para voltar ao topo.
+     */
+    private fun swipe(up: Boolean, fast: Boolean, then: () -> Unit) {
         val dm = resources.displayMetrics
         val x = dm.widthPixels * 0.5f
-        val (y1, y2) = if (forward) dm.heightPixels * 0.72f to dm.heightPixels * 0.32f else dm.heightPixels * 0.32f to dm.heightPixels * 0.72f
+        val a = dm.heightPixels * 0.74f
+        val b = dm.heightPixels * 0.30f
+        val y1 = if (up) a else b
+        val y2 = if (up) b else a
         val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
-        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 320)).build(), null, null)
+        val stroke = GestureDescription.StrokeDescription(path, 0, if (fast) 160L else 420L, !fast)
+        val cb = object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (fast) { then(); return }
+                // segura parado no fim por um instante: mata a inércia
+                val hold = Path().apply { moveTo(x, y2); lineTo(x, y2 + 1f) }
+                val stay = stroke.continueStroke(hold, 0, 160L, false)
+                val ok = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) { lastMoveAt = SystemClock.uptimeMillis(); then() }
+                    override fun onCancelled(gestureDescription: GestureDescription?) { then() }
+                }, null)
+                if (!ok) then()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) { then() }
+        }
+        if (!dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), cb, null)) then()
     }
 
     private fun biggestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -244,11 +391,9 @@ class ReaderService : AccessibilityService() {
         return best
     }
 
-    // ---------------- bolha ----------------
+    // ======================= bolha =======================
 
-    private fun updateCount() {
-        bubble?.count = Store.all(this).sumOf { it.count.coerceAtLeast(1) }
-    }
+    private fun updateCount() { bubble?.count = Store.all(this).sumOf { it.count.coerceAtLeast(1) } }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun showOverlay() {
@@ -260,7 +405,6 @@ class ReaderService : AccessibilityService() {
         }
         val bub = BubbleView(this)
         root.addView(bub)
-
         val menu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             background = rounded(Color.WHITE, 99); elevation = dp(6).toFloat()
@@ -278,11 +422,10 @@ class ReaderService : AccessibilityService() {
             }
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
         root.addView(menu, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
-
         val fb = label("", 12f, Color.WHITE, true).apply {
             background = rounded(Color.argb(235, 13, 23, 82), 99)
             setPadding(dp(10), dp(6), dp(10), dp(6)); visibility = View.GONE; gravity = Gravity.CENTER
-            maxWidth = dp(170)
+            maxWidth = dp(180)
         }
         root.addView(fb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
@@ -301,7 +444,7 @@ class ReaderService : AccessibilityService() {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = params.x; oy = params.y; dragging = false }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
-                    if (!dragging && (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop)) dragging = true
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
                     if (dragging) {
                         params.x = (ox + dx).toInt(); params.y = (oy + dy).toInt().coerceIn(0, dm.heightPixels - root.height)
                         runCatching { wm.updateViewLayout(root, params) }
@@ -311,8 +454,8 @@ class ReaderService : AccessibilityService() {
             }
             true
         }
-        runCatching { wm.addView(root, params) }.onFailure { return }
-        overlay = root; bubble = bub; feedback = fb; lp = params
+        if (runCatching { wm.addView(root, params) }.isFailure) return
+        overlay = root; bubble = bub; feedback = fb
         root.post { snapToEdge(wm, root, params) }
         updateCount()
         say("Toque na bolha para ler a lista inteira")
@@ -337,6 +480,6 @@ class ReaderService : AccessibilityService() {
         main.removeCallbacks(hideFeedback)
         fb.text = msg
         if (fb.visibility != View.VISIBLE) { fb.alpha = 0f; fb.visibility = View.VISIBLE; fb.animate().alpha(1f).setDuration(150).start() }
-        main.postDelayed(hideFeedback, if (scanning) 4000 else 2200)
+        main.postDelayed(hideFeedback, if (scanning) 5000 else 2200)
     }
 }

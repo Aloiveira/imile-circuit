@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -35,7 +34,6 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
-    private val reqCapture = 7
     private var items: List<Delivery> = emptyList()
 
     private lateinit var statusDot: View
@@ -166,29 +164,19 @@ class MainActivity : Activity() {
         actionHolder.removeAllViews()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val full = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val direct = ReaderService.isEnabled(this)
-        val mainGrad = gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
-
-        if (direct) {
-            // modo recomendado: leitura direta
-            col.addView(pill("Abrir app de entregas", R.drawable.ic_scan, mainGrad, Color.WHITE) { openDeliveryApp(askIfUnknown = true) }
-                .apply { lift(6); minimumHeight = dp(60) }, full)
-            col.addView(label("Leitura direta ativa ✓  Dentro do app de entregas, toque na bolha para ler a lista inteira — ela rola sozinha.", 13f, C.ok, true)
+        if (ReaderService.isEnabled(this)) {
+            col.addView(pill("Abrir app de entregas", R.drawable.ic_scan,
+                gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) {
+                openDeliveryApp(askIfUnknown = true)
+            }.apply { lift(6); minimumHeight = dp(60) }, full)
+            col.addView(label("Na lista do app de entregas, toque na bolha laranja: o PackRota vai ao topo, desce a lista sozinho e lê cada entrega.", 13f, C.ok, true)
                 .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
-            val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, 0) }
-            links.addView(link(if (CaptureService.running) "Parar gravação de tela" else "Usar gravação de tela") { start() })
-            links.addView(link("Copiar diagnóstico") { copyDiagnostic() })
-            col.addView(links)
+            col.addView(link("Copiar diagnóstico") { copyDiagnostic() })
         } else {
-            col.addView(pill("Ativar leitura direta", R.drawable.ic_check, rounded(C.ok, 16), Color.WHITE) { explainDirect() }
-                .apply { lift(4); minimumHeight = dp(58) }, full)
-            col.addView(label("Recomendado: lê o texto do app de entregas e rola a lista sozinho, sem gravar a tela.", 13f, C.mute)
-                .apply { setPadding(dp(4), dp(8), dp(4), dp(12)); setLineSpacing(0f, 1.2f) })
-            val btn = if (CaptureService.running)
-                pill("Parar captura", R.drawable.ic_stop, rounded(Color.WHITE, 16, C.danger, 2), C.danger) { start() }
-            else
-                pill("Usar gravação de tela", R.drawable.ic_scan, mainGrad, Color.WHITE) { start() }.apply { lift(6); minimumHeight = dp(56) }
-            col.addView(btn, full)
+            col.addView(pill("Ativar leitura", R.drawable.ic_check, rounded(C.ok, 16), Color.WHITE) { explainDirect() }
+                .apply { lift(6); minimumHeight = dp(60) }, full)
+            col.addView(label("Só na primeira vez: o PackRota precisa da permissão de acessibilidade para ler a lista do app de entregas.", 13f, C.mute)
+                .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
         }
         actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
@@ -210,7 +198,7 @@ class MainActivity : Activity() {
             }
             append("O Android vai mostrar um aviso forte — é padrão para esse tipo de recurso.")
         }
-        val b = AlertDialog.Builder(this).setTitle("Ativar leitura direta").setMessage(msg)
+        val b = AlertDialog.Builder(this).setTitle("Ativar leitura").setMessage(msg)
             .setPositiveButton("Abrir Acessibilidade") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             .setNegativeButton("Agora não", null)
         if (restricted) b.setNeutralButton("Abrir info do app") { _, _ ->
@@ -245,7 +233,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(60), dp(60)))
         card.addView(label("Nenhuma entrega ainda", 17f, C.ink, true).apply { setPadding(0, dp(14), 0, dp(14)) })
         val steps = listOf(
-            "Toque em Ativar leitura direta (só na primeira vez).",
+            "Toque em Ativar leitura (só na primeira vez).",
             "Toque em Abrir app de entregas e vá para a lista.",
             "Toque na bolha laranja: o PackRota rola a lista e lê tudo sozinho.",
             "Volte aqui e toque em Gerar Excel."
@@ -346,10 +334,9 @@ class MainActivity : Activity() {
         statPackages.text = items.sumOf { it.count.coerceAtLeast(1) }.toString()
         statHoods.text = Xlsx.stops(items).size.toString()
         countChip.text = items.size.toString()
-        val on = CaptureService.running
-        statusDot.background = rounded(if (on || ReaderService.isEnabled(this)) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
         val direct = ReaderService.isEnabled(this)
-        statusText.text = when { direct -> "Leitura direta ativa"; on -> "Capturando — abra o iMile"; else -> "Leitura desligada" }
+        statusDot.background = rounded(if (direct) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
+        statusText.text = if (direct) "Leitura ativa" else "Leitura desligada"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
         appLine.text = android.text.Html.fromHtml(
@@ -357,46 +344,6 @@ class MainActivity : Activity() {
             android.text.Html.FROM_HTML_MODE_LEGACY)
         renderMainButton()
         adapter.notifyDataSetChanged()
-    }
-
-    // ---------------- captura ----------------
-    private fun start() {
-        if (CaptureService.running) {
-            stopService(Intent(this, CaptureService::class.java))
-            actionHolder.postDelayed({ refresh() }, 300); return
-        }
-        if (!Settings.canDrawOverlays(this)) {
-            AlertDialog.Builder(this)
-                .setTitle("Permitir botão flutuante")
-                .setMessage("Para a bolha de captura aparecer sobre o iMile, ative \"Sobrepor a outros apps\" para o PackRota e volte aqui.")
-                .setPositiveButton("Abrir configurações") { _, _ ->
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                }
-                .setNegativeButton("Agora não", null).show()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        // descobre o app de entregas antes, para abrir direto depois da permissão
-        if (deliveryPkg() == null) { chooseDeliveryApp(openAfter = false) { start() }; return }
-        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        @Suppress("DEPRECATION")
-        startActivityForResult(mpm.createScreenCaptureIntent(), reqCapture)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != reqCapture) return
-        if (resultCode != RESULT_OK || data == null) {
-            Toast.makeText(this, "Permissão de gravar a tela negada", Toast.LENGTH_SHORT).show(); return
-        }
-        startForegroundService(Intent(this, CaptureService::class.java)
-            .putExtra(CaptureService.EXTRA_CODE, resultCode)
-            .putExtra(CaptureService.EXTRA_DATA, data))
-        // vai direto para o app de entregas (não volta para este app)
-        actionHolder.postDelayed({ openDeliveryApp(askIfUnknown = true) }, 350)
     }
 
     // ---------------- app de entregas ----------------

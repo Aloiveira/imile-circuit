@@ -8,10 +8,10 @@ android {
     compileSdk = 34
     defaultConfig {
         applicationId = "br.app.imilecircuit"
-        minSdk = 29
+        minSdk = 30
         targetSdk = 34
-        versionCode = 9
-        versionName = "2.1"
+        versionCode = 10
+        versionName = "3.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
