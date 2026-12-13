@@ -57,6 +57,7 @@ class ReaderService : AccessibilityService() {
 
         private val BIDI = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]")
         private val NAME = Regex("^(.+?)\\s*[(（]\\s*(\\d{1,4})\\s*[)）]\\s*$")
+        private val INLINE = Regex("^(.+?)\\s*[(（]\\s*(\\d{1,4})\\s*[)）]\\s+(.+,.+)$")
         private val NOT_NAME = Regex("^(todos|pendente|entregue|conclu|falh|m[aã]o sobre|pedido|anormal|insucesso)", RegexOption.IGNORE_CASE)
         private val TAG = Regex("^(LM|D2D|No\\s*Task|Notas|SLA|COD|\\d+([.,]\\d+)?\\s*km)\\b", RegexOption.IGNORE_CASE)
         private val WATERMARK = Regex("^(D?\\d{5,}|v?\\d+\\.\\d+(\\.\\d+)?|\\d{2,4}-\\d{1,2}(-\\d{1,2})?)$", RegexOption.IGNORE_CASE)
@@ -131,22 +132,55 @@ class ReaderService : AccessibilityService() {
 
     // ======================= estrutura da tela (acessibilidade) =======================
 
+    /**
+     * Todos os textos visíveis, com posição. Inclui o texto do próprio bloco do card mesmo quando ele tem
+     * partes dentro (no app de entregas, nome + endereço vêm no bloco do card, e as etiquetas nas partes de dentro).
+     * Mantém as quebras de linha.
+     */
     private fun textNodes(root: AccessibilityNodeInfo): List<TextNode> {
         val out = mutableListOf<TextNode>()
-        fun walk(n: AccessibilityNodeInfo?): Boolean {
-            if (n == null) return false
-            var child = false
-            for (i in 0 until n.childCount) if (walk(n.getChild(i))) child = true
-            if (child || !n.isVisibleToUser) return child
-            val t = (n.text ?: n.contentDescription)?.toString()?.replace(BIDI, "")?.trim().orEmpty()
-            if (t.isEmpty()) return false
-            val r = Rect(); n.getBoundsInScreen(r)
-            if (r.height() <= 0) return false
-            out += TextNode(t.replace('\n', ' '), r)
-            return true
+        val seen = HashSet<String>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40) return
+            if (n.isVisibleToUser) {
+                val t = (n.text ?: n.contentDescription)?.toString()?.replace(BIDI, "")?.trim().orEmpty()
+                if (t.isNotEmpty()) {
+                    val r = Rect(); n.getBoundsInScreen(r)
+                    if (r.height() > 0 && seen.add("$t@${r.top}")) out += TextNode(t, r)
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
-        walk(root)
+        walk(root, 0)
         return out
+    }
+
+    /**
+     * Leitura DIRETA: blocos com "Nome (n)" seguido do endereço, em texto exato do app.
+     * Aceita com quebra de linha ("Nome (1)\nRua X 10,Bairro,Cidade,Estado") ou tudo numa linha.
+     */
+    private fun direct(nodes: List<TextNode>): List<Delivery> {
+        val out = mutableListOf<Delivery>()
+        for (n in nodes) {
+            val lines = n.text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.size == 1) {
+                val m = INLINE.find(lines[0]) ?: continue
+                if (NOT_NAME.containsMatchIn(lines[0])) continue
+                Address.split(m.groupValues[3], m.groupValues[1].trim(), m.groupValues[2].toInt())?.let { out += it }
+                continue
+            }
+            var i = 0
+            while (i < lines.size) {
+                val m = NAME.find(lines[i])
+                if (m == null || NOT_NAME.containsMatchIn(lines[i])) { i++; continue }
+                val addr = mutableListOf<String>()
+                var j = i + 1
+                while (j < lines.size && !TAG.containsMatchIn(lines[j]) && NAME.find(lines[j]) == null) { addr += lines[j]; j++ }
+                Address.split(addr.joinToString(" "), m.groupValues[1].trim(), m.groupValues[2].toInt())?.let { out += it }
+                i = maxOf(j, i + 1)
+            }
+        }
+        return out.distinctBy { norm(it.name) + "|" + norm(it.raw) }
     }
 
     /** Área da lista (abaixo do cabeçalho fixo). */
@@ -176,20 +210,35 @@ class ReaderService : AccessibilityService() {
         return out
     }
 
-    private fun signature(nodes: List<TextNode>) =
-        nodes.filter { NAME.containsMatchIn(it.text) && !NOT_NAME.containsMatchIn(it.text) }.joinToString("|") { it.text }
+    private fun signature(nodes: List<TextNode>) = nodes.flatMap { it.text.split('\n') }
+        .map { it.trim() }
+        .filter { (NAME.containsMatchIn(it) || INLINE.containsMatchIn(it)) && !NOT_NAME.containsMatchIn(it) }
+        .distinct().joinToString("|")
 
     // ======================= foto da tela + OCR do endereço =======================
 
-    /** Lê a tela atual. Chama done(entregas novas). */
+    /** Lê a tela atual. Chama done(entregas novas). Usa o texto direto; foto + OCR só se faltar endereço. */
     private fun capture(done: (Int) -> Unit) {
         if (busy) { done(0); return }
+        val root = rootInActiveWindow
+        if (root == null || root.packageName?.toString() != deliveryPkg) { done(0); return }
+        val nodes = textNodes(root)
+        TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
+        val found = direct(nodes)
+        val got = found.map { norm(it.name) }.toSet()
+        val pending = cards(nodes, listRect(root)).filter { norm(it.name) !in got }
+        val n0 = Store.add(this, found)
+        updateCount()
+        if (pending.isEmpty()) {
+            lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
+            done(n0); return
+        }
         busy = true
         overlay?.alpha = 0f                      // a bolha não pode cobrir o texto
-        main.postDelayed({ shoot(done, 0) }, 90)
+        main.postDelayed({ shoot({ n -> done(n0 + n) }, 0, got) }, 90)
     }
 
-    private fun shoot(done: (Int) -> Unit, tries: Int) {
+    private fun shoot(done: (Int) -> Unit, tries: Int, skip: Set<String>) {
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(res: ScreenshotResult) {
                 overlay?.alpha = 1f
@@ -200,19 +249,18 @@ class ReaderService : AccessibilityService() {
                 val bmp = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                 hb.close()
                 if (bmp == null) { busy = false; done(0); return }
-                process(bmp, nodes, list, done)
+                process(bmp, nodes, list, skip, done)
             }
 
             override fun onFailure(code: Int) {
-                if (tries < 4) main.postDelayed({ shoot(done, tries + 1) }, 350)
+                if (tries < 4) main.postDelayed({ shoot(done, tries + 1, skip) }, 350)
                 else { overlay?.alpha = 1f; busy = false; done(0) }
             }
         })
     }
 
-    private fun process(bmp: Bitmap, nodes: List<TextNode>, list: Rect?, done: (Int) -> Unit) {
-        TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
-        val cards = cards(nodes, list)
+    private fun process(bmp: Bitmap, nodes: List<TextNode>, list: Rect?, skip: Set<String>, done: (Int) -> Unit) {
+        val cards = cards(nodes, list).filter { norm(it.name) !in skip }
         if (cards.isEmpty()) {
             lastDump = dump(nodes, cards, emptyList())
             busy = false; done(0); return
@@ -262,10 +310,11 @@ class ReaderService : AccessibilityService() {
     }
 
     private fun dump(nodes: List<TextNode>, cards: List<Card>, read: List<String>) = buildString {
-        append("PackRota diagnóstico v2\n")
+        append("PackRota diagnóstico v3\n")
         append("cards: ${cards.size}  total: ${total ?: "?"}\n")
         read.forEach { append("LIDO: ").append(it).append('\n') }
-        nodes.filterNot { WATERMARK.matches(it.text) }.forEach { append("[${it.r.left},${it.r.top},${it.r.bottom}] ${it.text}\n") }
+        nodes.filterNot { n -> n.text.split(' ', '\n').all { WATERMARK.matches(it) } }
+            .forEach { append("[${it.r.left},${it.r.top},${it.r.bottom}] ${it.text.replace('\n', '⏎')}\n") }
     }
 
     // ======================= varredura automática =======================
