@@ -15,3 +15,10 @@ O arquivo `packrota.apk` aparece em **Releases** do repositório.
    - **Concluir**: volta para o app.
 4. **Gerar Excel**: salva em Downloads e abre o compartilhamento.
 5. No Circuit (Android): abra a rota → menu ⋮ → **Importar planilha** → escolha o arquivo.
+
+## Segurança
+- O app **não tem acesso à internet** (permissão bloqueada): nomes e endereços nunca saem do celular.
+- A lista de clientes é salva **criptografada** (AES-256, chave no Keystore do Android).
+- A leitura por acessibilidade só processa o app de entregas escolhido.
+- Nenhuma chave, senha ou dado de cliente fica neste repositório (`.gitignore` bloqueia planilhas, diagnósticos e chaves).
+- O APK só é gerado a partir do branch `main`.

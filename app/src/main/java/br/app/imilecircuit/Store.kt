@@ -92,7 +92,8 @@ object Store {
     private fun load(ctx: Context) {
         if (loaded) return
         loaded = true
-        val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lista", null)
+        val stored = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lista", null)
+        val s = stored?.let { Vault.decrypt(it) }
         if (s != null) runCatching {
             val a = JSONArray(s)
             for (k in 0 until a.length()) {
@@ -104,6 +105,7 @@ object Store {
             }
         }
         reindex()
+        if (stored != null && !stored.startsWith("v1:")) save(ctx)    // lista antiga sem criptografia: protege agora
     }
 
     private fun save(ctx: Context) {
@@ -113,6 +115,7 @@ object Store {
                 .put("comp", it.complement).put("district", it.district).put("city", it.city)
                 .put("state", it.state).put("count", it.count).put("raw", it.raw))
         }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", a.toString()).apply()
+        val data = runCatching { Vault.encrypt(a.toString()) }.getOrElse { a.toString() }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", data).apply()
     }
 }

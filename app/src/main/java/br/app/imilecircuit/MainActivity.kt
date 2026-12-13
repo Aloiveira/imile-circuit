@@ -252,7 +252,10 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Abra a lista no app de entregas primeiro, depois volte aqui", Toast.LENGTH_LONG).show(); return
         }
         val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("diagnóstico PackRota", dump.take(20000)))
+        val clip = android.content.ClipData.newPlainText("diagnóstico PackRota", dump.take(20000))
+        // marca como dado sensível: o Android não mostra a prévia do texto copiado
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        cm.setPrimaryClip(clip)
         Toast.makeText(this, "Diagnóstico copiado. Cole na conversa com o Claude.", Toast.LENGTH_LONG).show()
     }
 

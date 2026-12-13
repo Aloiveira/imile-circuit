@@ -26,7 +26,7 @@ object Same {
         return 1.0 - prev[b.length].toDouble() / maxOf(a.length, b.length)
     }
 
-    /** Todos os números do endereço, na ordem: "Rua Atucupe 342 bloco 13 ap 19" -> [342, 13, 19]. */
+    /** Todos os números do endereço, na ordem: "Rua Exemplo 100 bloco 2 ap 30" -> [100, 2, 30]. */
     private fun nums(s: String) = Regex("\\d+").findAll(s).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
 
     /** Nomes compatíveis, tolerando erro de leitura e nome cortado ("via" x "Flávia"). */
