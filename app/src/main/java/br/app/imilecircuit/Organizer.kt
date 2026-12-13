@@ -67,12 +67,16 @@ object Organizer {
         else if (w.length <= 3 && w.all { it.isUpperCase() }) w
         else w.take(1).uppercase() + w.drop(1).lowercase()
 
-    fun normalize(d: Delivery): Norm {
-        val raw = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
+    fun normalize(ctx: Context, d: Delivery): Norm {
+        val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
+        // correção feita à mão vale para sempre (memória)
+        val fixed = Memory.correctionFor(ctx, original)
+        val raw = fixed ?: original
         val parts = raw.split(Regex("\\s*,\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
-        val state = d.state.ifBlank { parts.lastOrNull() ?: "" }
-        val city = d.city.ifBlank { parts.getOrNull(parts.size - 2) ?: "" }
-        val district = d.district.ifBlank { if (parts.size >= 4) parts[parts.size - 3] else "" }
+        val useParts = fixed != null
+        val state = (if (useParts) "" else d.state).ifBlank { parts.lastOrNull() ?: "" }
+        val city = (if (useParts) "" else d.city).ifBlank { parts.getOrNull(parts.size - 2) ?: "" }
+        val district = (if (useParts) "" else d.district).ifBlank { if (parts.size >= 4) parts[parts.size - 3] else "" }
         val first = if (parts.size >= 4) parts.dropLast(3).joinToString(" ") else parts.take(maxOf(1, parts.size - 2)).joinToString(" ")
 
         val toks = first.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
@@ -111,10 +115,17 @@ object Organizer {
             }
         }.joinToString(" ")
         val condo = (CONDO.find(toks.drop(i).joinToString(" ")) ?: CONDO.find(first))?.groupValues?.get(2)?.let { plain(it).trim() } ?: ""
-        val skey = plain(pretty).replace('-', ' ').split(' ')
-            .filter { it.isNotBlank() && it !in SMALL && it !in TYPE_NAMES }.joinToString(" ")
-        return Norm(pretty.ifBlank { d.street }, skey, number, comp.joinToString(" "), condo, district, city, state)
+        // memória: usa o nome completo já conhecido da rua; aprende nomes completos novos
+        val rawKey = streetKey(pretty)
+        val known = Memory.knownStreet(ctx, rawKey)
+        val typed = plain(pretty.substringBefore(' ')) in TYPE_NAMES
+        if (known == null && typed) Memory.learnStreet(ctx, rawKey, pretty)
+        val finalStreet = known ?: pretty
+        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), number, comp.joinToString(" "), condo, district, city, state)
     }
+
+    private fun streetKey(street: String) = plain(street).replace('-', ' ').split(' ')
+        .filter { it.isNotBlank() && it !in SMALL && it !in TYPE_NAMES }.joinToString(" ")
 
     // ---------------------------------------------------------------- agrupador
 
@@ -132,7 +143,8 @@ object Organizer {
         val merges = prefs.getStringSet("juntar", emptySet())!!.mapNotNull { it.split("§").takeIf { p -> p.size == 2 } }
         val separate = prefs.getStringSet("separar", emptySet())!!
 
-        val norms = list.map { normalize(it) }
+        val norms = list.map { normalize(ctx, it) }
+        Memory.save(ctx)
         val parent = IntArray(norms.size) { it }
         fun find(x: Int): Int { var r = x; while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }; return r }
         fun union(a: Int, b: Int) { val ra = find(a); val rb = find(b); if (ra != rb) parent[ra] = rb }
@@ -192,6 +204,15 @@ object Organizer {
         set += "$pa§$pb"
         sep -= a.places; sep -= b.places
         p.edit().putStringSet("juntar", set).putStringSet("separar", sep).apply()
+    }
+
+    /** Corrige o endereço de uma parada (rua e número). Vale para todos os clientes dela e fica na memória. */
+    fun correct(ctx: Context, st: Stop, street: String, number: String) {
+        st.clients.forEach { (d, n) ->
+            val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
+            val first = listOf(street.trim(), number.trim(), n.comp).filter { it.isNotBlank() }.joinToString(" ")
+            Memory.correct(ctx, original, listOf(first, n.district, n.city, n.state).joinToString(","))
+        }
     }
 
     /** Separa a parada: cada número volta a ser uma parada própria (desfaz condomínio e junções à mão). */

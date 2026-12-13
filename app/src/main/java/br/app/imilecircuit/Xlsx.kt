@@ -7,7 +7,7 @@ import java.util.zip.ZipOutputStream
 /** Gera um .xlsx simples (uma aba, só texto), sem bibliotecas externas. */
 object Xlsx {
     val HEADER = listOf(
-        "Address Line 1", "Address Line 2", "City", "State", "Zip", "Country",
+        "ID", "Address Line 1", "Address Line 2", "City", "State", "Zip", "Country",
         "Recipient Name", "Package Count", "Notes"
     )
 
@@ -17,7 +17,7 @@ object Xlsx {
      *  - Address Line 2: bairro
      *  - Package Count: soma dos pacotes; nomes e apartamentos vão nas notas
      */
-    fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.map { s ->
+    fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.mapIndexed { i, s ->
         val names = s.clients.map { it.first.name }.filter { it.isNotBlank() }.distinct()
         val detail = s.clients.joinToString(" | ") { (d, n) ->
             val pac = d.count.coerceAtLeast(1)
@@ -25,6 +25,7 @@ object Xlsx {
                 (if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "") + " · $pac pac."
         }
         listOf(
+            "${i + 1}",                 // número da parada = o que a bipagem mostra; no Circuit aparece como ID
             s.title,
             s.district,
             s.city, s.state, "", "Brasil",

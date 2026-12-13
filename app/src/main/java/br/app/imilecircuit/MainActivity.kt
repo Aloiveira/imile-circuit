@@ -51,24 +51,83 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = C.primary
-        window.navigationBarColor = C.bg
+        window.navigationBarColor = Color.WHITE
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
         root.addView(buildHeader())
-
+        content = FrameLayout(this)
         adapter = DeliveryAdapter()
-        val list = ListView(this).apply {
-            divider = null; dividerHeight = 0; selector = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-            clipToPadding = false; setPadding(0, 0, 0, dp(24))
-            addHeaderView(buildActions(), null, false)
-            addFooterView(buildEmpty(), null, false)
-            this.adapter = this@MainActivity.adapter
-        }
-        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        tabViews = listOf(buildColeta(), buildParadas(), buildBipagem(), buildResumo())
+        tabViews.forEach { content.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+        root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(buildNav())
         setContentView(root)
+        selectTab(prefs.getInt("guia", 0))
         Store.listener = { if (visibleNow) runOnUiThread { refresh() } }
+    }
+
+    // ---------------- guias ----------------
+    private lateinit var content: FrameLayout
+    private var tabViews: List<View> = emptyList()
+    private val navItems = mutableListOf<Pair<ImageView, TextView>>()
+    private var currentTab = 0
+    private val tabs = listOf(
+        Triple("Coleta", R.drawable.ic_download, "Ler a lista do app de entregas"),
+        Triple("Paradas", R.drawable.ic_list, "Revisar e gerar o Excel"),
+        Triple("Bipagem", R.drawable.ic_barcode, "Conferir pacotes com a câmera"),
+        Triple("Resumo", R.drawable.ic_chart, "Números do dia e memória")
+    )
+
+    private fun buildNav(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE); elevation = dp(10).toFloat()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        tabs.forEachIndexed { i, (name, iconRes, desc) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, dp(6)); isClickable = true; contentDescription = "$name: $desc"
+                background = touchable(rounded(Color.TRANSPARENT, 14), Color.argb(30, 47, 75, 255))
+                setOnClickListener { selectTab(i) }
+            }
+            val ic = icon(iconRes, C.mute, 24)
+            val tx = label(name, 12f, C.mute, true).apply { setPadding(0, dp(4), 0, 0) }
+            item.addView(ic); item.addView(tx)
+            navItems += ic to tx
+            bar.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return bar
+    }
+
+    private fun selectTab(i: Int) {
+        currentTab = i.coerceIn(0, tabViews.size - 1)
+        prefs.edit().putInt("guia", currentTab).apply()
+        tabViews.forEachIndexed { k, v -> v.visibility = if (k == currentTab) View.VISIBLE else View.GONE }
+        navItems.forEachIndexed { k, (ic, tx) ->
+            val on = k == currentTab
+            ic.imageTintList = android.content.res.ColorStateList.valueOf(if (on) C.primary else C.mute)
+            tx.setTextColor(if (on) C.primary else C.mute)
+            (ic.parent as View).background = touchable(rounded(if (on) C.soft else Color.TRANSPARENT, 14), Color.argb(30, 47, 75, 255))
+        }
+        if (visibleNow) refresh()
+    }
+
+    private fun section(title: String, sub: String? = null): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(22), dp(4), dp(8))
+        addView(label(title, 18f, C.ink, true))
+        if (sub != null) addView(label(sub, 12.5f, C.mute).apply { setPadding(0, dp(5), 0, 0); setLineSpacing(0f, 1.2f) })
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18); lift(1)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+    }
+
+    private fun scrollPage(body: LinearLayout): View = android.widget.ScrollView(this).apply {
+        isFillViewport = true; clipToPadding = false
+        addView(body.apply { setPadding(dp(16), dp(14), dp(16), dp(28)) })
     }
 
     private var visibleNow = false
@@ -79,7 +138,7 @@ class MainActivity : Activity() {
     private fun buildHeader(): View {
         val h = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(20), dp(24))
+            setPadding(dp(20), dp(14), dp(20), dp(18))
             background = gradient(C.primary, C.deep).apply {
                 val r = dp(28).toFloat()
                 cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
@@ -105,13 +164,13 @@ class MainActivity : Activity() {
         statusDot = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)) }
         statusText = label("", 13f, Color.WHITE, true).apply { setPadding(dp(8), 0, 0, 0) }
         chip.addView(statusDot); chip.addView(statusText)
-        h.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        h.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
 
         // números
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun stat(caption: String): TextView {
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val num = label("0", 30f, Color.WHITE, true)
+            val num = label("0", 26f, Color.WHITE, true)
             col.addView(num)
             col.addView(label(caption, 12f, Color.argb(170, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
             stats.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -120,47 +179,236 @@ class MainActivity : Activity() {
         statDeliveries = stat("clientes")
         statPackages = stat("pacotes")
         statHoods = stat("paradas")
-        h.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        h.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         return h
     }
 
-    // ---------------- ações ----------------
-    private fun buildActions(): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(6))
-            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
+    // ---------------- guia COLETA ----------------
+    private fun buildColeta(): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         actionHolder = FrameLayout(this)
         box.addView(actionHolder)
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(pill("Gerar Excel", R.drawable.ic_download, rounded(C.accent, 16), Color.WHITE) { export() }.apply { lift(2) },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
-        row.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            background = touchable(rounded(Color.WHITE, 16, C.line), Color.argb(30, 229, 72, 77))
-            isClickable = true; contentDescription = "Limpar lista"
-            addView(icon(R.drawable.ic_delete, C.danger, 22))
-            setOnClickListener { confirmClear() }
-        }, LinearLayout.LayoutParams(dp(56), dp(54)))
-        box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
-
         appLine = label("", 13f, C.mute).apply {
             setPadding(dp(4), dp(14), dp(4), dp(4))
             setOnClickListener { chooseDeliveryApp(openAfter = false) }
         }
         box.addView(appLine)
+        box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(Color.WHITE, 16, C.line), C.danger) { confirmClear() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        box.addView(label("Apaga as entregas e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+        box.addView(section("Como usar"))
+        box.addView(buildEmpty(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return scrollPage(box)
+    }
 
-        val sec = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        sec.addView(label("Paradas organizadas", 18f, C.ink, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        countChip = label("0", 13f, C.primary, true).apply {
-            background = rounded(C.soft, 99); setPadding(dp(10), dp(5), dp(10), dp(5))
+    // ---------------- guia PARADAS (revisão + Excel) ----------------
+    private var onlyReview = false
+    private var shown: List<Organizer.Stop> = emptyList()
+    private val stopNo = java.util.IdentityHashMap<Organizer.Stop, Int>()
+    private lateinit var chipAll: TextView
+    private lateinit var chipReview: TextView
+    private lateinit var paradasEmpty: TextView
+
+    private fun buildParadas(): View {
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(4))
+            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        sec.addView(countChip)
-        box.addView(sec, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(26) })
-        box.addView(label("Cada parada junta os clientes do mesmo prédio. Toque numa parada para juntar, separar ou remover.", 12f, C.mute).apply { setPadding(0, dp(6), 0, dp(4)) })
-        return box
+        head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, rounded(C.accent, 16), Color.WHITE) { export() }.apply { lift(3) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
+        chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; refresh() } }
+        chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; refresh() } }
+        chips.addView(chipAll); chips.addView(chipReview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        head.addView(chips)
+        head.addView(label("Toque numa parada para corrigir o endereço, juntar, separar ou remover. O número da parada vai como ID no Circuit.", 12f, C.mute)
+            .apply { setPadding(dp(2), dp(6), dp(2), dp(6)); setLineSpacing(0f, 1.2f) })
+        paradasEmpty = label("Nenhuma parada ainda. Use a guia Coleta para ler a lista do app de entregas.", 14f, C.mute).apply {
+            setPadding(dp(24), dp(30), dp(24), dp(30)); gravity = Gravity.CENTER
+            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        return ListView(this).apply {
+            divider = null; dividerHeight = 0; selector = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+            clipToPadding = false; setPadding(0, 0, 0, dp(24))
+            addHeaderView(head, null, false)
+            addFooterView(paradasEmpty, null, false)
+            this.adapter = this@MainActivity.adapter
+        }
+    }
+
+    // ---------------- guia BIPAGEM ----------------
+    private lateinit var scanBody: LinearLayout
+
+    private fun buildBipagem(): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(pill("Abrir câmera e bipar", R.drawable.ic_barcode,
+            gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) {
+            if (items.isEmpty()) Toast.makeText(this, "Leia a lista na guia Coleta primeiro", Toast.LENGTH_SHORT).show()
+            else startActivity(Intent(this, ScanActivity::class.java))
+        }.apply { lift(6); minimumHeight = dp(60) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(label("Bipe o código de barras de cada pacote: o app mostra o número da parada. Escreva esse número no pacote — no Circuit ele aparece como ID. Na primeira vez, mostre a etiqueta inteira para o app aprender o código.", 12.5f, C.mute)
+            .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
+        scanBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(scanBody)
+        return scrollPage(box)
+    }
+
+    private fun renderBipagem() {
+        scanBody.removeAllViews()
+        val total = items.sumOf { it.count.coerceAtLeast(1) }
+        val done = ScanStore.totalScanned(this)
+        val c = card()
+        c.addView(label("$done de $total pacotes bipados", 17f, C.ink, true))
+        c.addView(bar(if (total == 0) 0f else done.toFloat() / total, C.ok), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(10) })
+        scanBody.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+
+        val missing = stops.mapIndexedNotNull { i, st ->
+            val need = st.packages
+            val got = st.clients.sumOf { ScanStore.scannedFor(this, ScanStore.clientKey(it.first)) }
+            if (got < need) Triple(i + 1, st, need - got) else null
+        }
+        scanBody.addView(section("Faltando bipar", if (missing.isEmpty() && total > 0) "Tudo conferido!" else "${missing.sumOf { it.third }} pacote(s) em ${missing.size} parada(s)"))
+        missing.take(60).forEach { (no, st, left) ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(7), dp(4), dp(7)) }
+            r.addView(label("$no", 12f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.primary, 99) }, LinearLayout.LayoutParams(dp(28), dp(28)))
+            r.addView(label(st.title, 14f, C.ink).apply { setPadding(dp(10), 0, dp(8), 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(label("faltam $left", 12f, C.danger, true))
+            scanBody.addView(r)
+        }
+        if (done > 0) scanBody.addView(link("Zerar bipagem desta lista") {
+            AlertDialog.Builder(this).setTitle("Zerar bipagem?").setMessage("Os pacotes bipados voltam a zero. Os códigos aprendidos continuam.")
+                .setPositiveButton("Zerar") { _, _ -> ScanStore.resetRound(this); refresh() }.setNegativeButton("Cancelar", null).show()
+        })
+    }
+
+    private fun bar(frac: Float, color: Int): View = LinearLayout(this).apply {
+        background = rounded(C.line, 99); clipToOutline = true
+        addView(View(context).apply { background = rounded(color, 99) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, frac.coerceIn(0f, 1f)))
+        addView(View(context), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f - frac.coerceIn(0f, 1f)))
+    }
+
+    // ---------------- guia RESUMO ----------------
+    private lateinit var resumoBody: LinearLayout
+    private lateinit var priceInput: android.widget.EditText
+
+    private fun buildResumo(): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        resumoBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(resumoBody)
+
+        box.addView(section("Ganho do dia", "Informe quanto você recebe por pacote."))
+        val pc = card()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(label("R$ por pacote", 15f, C.ink, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        priceInput = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(prefs.getString("valor_pacote", "")); hint = "0,00"; textSize = 18f; gravity = Gravity.END
+            minWidth = dp(110); setSelectAllOnFocus(true)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    prefs.edit().putString("valor_pacote", s?.toString() ?: "").apply()
+                    renderResumo()
+                }
+            })
+        }
+        row.addView(priceInput)
+        pc.addView(row)
+        box.addView(pc)
+
+        memoriaBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(section("Memória da região", "O PackRota aprende ruas, correções e condomínios que você junta. Fica só no seu celular."))
+        box.addView(memoriaBody)
+        historyBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(section("Últimos dias"))
+        box.addView(historyBody)
+        return scrollPage(box)
+    }
+
+    private lateinit var memoriaBody: LinearLayout
+    private lateinit var historyBody: LinearLayout
+
+    private fun price(): Double = prefs.getString("valor_pacote", "")!!.replace(',', '.').toDoubleOrNull() ?: 0.0
+    private fun money(v: Double) = java.text.NumberFormat.getCurrencyInstance(Locale("pt", "BR")).format(v)
+
+    private fun renderResumo() {
+        resumoBody.removeAllViews()
+        val pac = items.sumOf { it.count.coerceAtLeast(1) }
+        val condos = stops.count { it.clients.size > 1 }
+        val hoods = stops.groupBy { norm(it.district) }.filterKeys { it.isNotEmpty() }
+        val scanned = ScanStore.totalScanned(this)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun tile(n: String, cap: String, color: Int) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 16); lift(1); setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(label(n, 24f, color, true)); addView(label(cap, 12f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
+        }
+        listOf(
+            listOf(Triple("$pac", "pacotes", C.danger), Triple("${stops.size}", "paradas", C.primary)),
+            listOf(Triple("${items.size}", "clientes", C.ink), Triple("$condos", "prédios/condomínios", C.ink)),
+            listOf(Triple("${hoods.size}", "bairros", C.ink), Triple("$scanned", "bipados", C.ok))
+        ).forEach { pair ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(10)) }
+            pair.forEachIndexed { k, (n, cap, col) ->
+                r.addView(tile(n, cap, col), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (k == 0) marginEnd = dp(10) })
+            }
+            grid.addView(r)
+        }
+        resumoBody.addView(section("Hoje"))
+        resumoBody.addView(grid)
+        if (price() > 0) resumoBody.addView(label("Ganho estimado: ${money(pac * price())}", 17f, C.ok, true).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) })
+
+        if (hoods.isNotEmpty()) {
+            resumoBody.addView(section("Pacotes por bairro"))
+            val c = card()
+            val list = hoods.map { (_, v) -> v[0].district to v.sumOf { it.packages } }.sortedByDescending { it.second }
+            val max = list.first().second.coerceAtLeast(1)
+            list.take(10).forEach { (name, n) ->
+                val r = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(5), 0, dp(5)) }
+                val t = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                t.addView(label(name, 13f, C.ink).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                t.addView(label("$n", 13f, C.ink, true))
+                r.addView(t)
+                r.addView(bar(n.toFloat() / max, C.primary), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(7)).apply { topMargin = dp(5) })
+                c.addView(r)
+            }
+            resumoBody.addView(c)
+        }
+
+        // memória
+        memoriaBody.removeAllViews()
+        val m = Memory.stats(this)
+        val mc = card()
+        mc.addView(label("${m.streets} ruas conhecidas · ${m.corrections} correções · ${m.merges} junções", 14f, C.ink, true))
+        mc.addView(link("Apagar memória") {
+            AlertDialog.Builder(this).setTitle("Apagar memória da região?")
+                .setMessage("O app esquece ruas aprendidas, correções e junções feitas à mão.")
+                .setPositiveButton("Apagar") { _, _ -> Memory.clear(this); refresh() }.setNegativeButton("Cancelar", null).show()
+        })
+        memoriaBody.addView(mc)
+
+        // histórico (guarda o dia de hoje)
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val hist = org.json.JSONObject(prefs.getString("historico", "{}")!!)
+        if (pac > 0) hist.put(today, org.json.JSONObject().put("pac", pac).put("paradas", stops.size).put("ganho", pac * price()))
+        val keys = hist.keys().asSequence().sortedDescending().toList()
+        keys.drop(30).forEach { hist.remove(it) }
+        prefs.edit().putString("historico", hist.toString()).apply()
+        historyBody.removeAllViews()
+        val hc = card()
+        if (keys.isEmpty()) hc.addView(label("Ainda sem histórico.", 13f, C.mute))
+        keys.take(7).forEach { k ->
+            val o = hist.getJSONObject(k)
+            val d = runCatching { SimpleDateFormat("dd/MM", Locale.US).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(k)!!) }.getOrDefault(k)
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, dp(6)) }
+            r.addView(label(d, 14f, C.ink, true), LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
+            r.addView(label("${o.optInt("pac")} pacotes · ${o.optInt("paradas")} paradas", 13f, C.mute), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (o.optDouble("ganho", 0.0) > 0) r.addView(label(money(o.optDouble("ganho")), 13f, C.ok, true))
+            hc.addView(r)
+        }
+        historyBody.addView(hc)
     }
 
     private fun renderMainButton() {
@@ -261,10 +509,7 @@ class MainActivity : Activity() {
 
     // ---------------- estado vazio ----------------
     private fun buildEmpty(): View {
-        val wrap = FrameLayout(this).apply {
-            layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-        }
+        val wrap = FrameLayout(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(22), dp(20), dp(20))
             background = rounded(Color.WHITE, 20); lift(1)
@@ -273,12 +518,13 @@ class MainActivity : Activity() {
             background = rounded(C.soft, 99)
             addView(icon(R.drawable.ic_pin, C.primary, 30), FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
         }, LinearLayout.LayoutParams(dp(60), dp(60)))
-        card.addView(label("Nenhuma entrega ainda", 17f, C.ink, true).apply { setPadding(0, dp(14), 0, dp(14)) })
+        card.addView(label("Passo a passo", 17f, C.ink, true).apply { setPadding(0, dp(14), 0, dp(14)) })
         val steps = listOf(
             "Toque em Ativar leitura (só na primeira vez).",
             "Toque em Abrir app de entregas e vá para a lista.",
             "Toque na bolha laranja: o PackRota rola a lista e lê tudo sozinho.",
-            "Volte aqui e toque em Gerar Excel."
+            "Na guia Paradas, revise o que tem ⚠ e toque em Gerar Excel.",
+            "Na guia Bipagem, confira os pacotes e escreva o número da parada em cada um."
         )
         steps.forEachIndexed { i, s ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, dp(5)) }
@@ -296,12 +542,13 @@ class MainActivity : Activity() {
 
     // ---------------- lista (por parada) ----------------
     private inner class DeliveryAdapter : BaseAdapter() {
-        override fun getCount() = stops.size
-        override fun getItem(position: Int) = stops[position]
+        override fun getCount() = shown.size
+        override fun getItem(position: Int) = shown[position]
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val st = stops[position]
+            val st = shown[position]
+            val no = stopNo[st] ?: (position + 1)
             val ctx = this@MainActivity
             val wrap = FrameLayout(ctx).apply {
                 layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -316,9 +563,9 @@ class MainActivity : Activity() {
             }
             // linha 1: nº da parada · endereço · pacotes
             val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            top.addView(label("${position + 1}", 13f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = rounded(C.primary, 99)
-            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            top.addView(label("$no", 13f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; background = rounded(if (st.review != null) Color.parseColor("#F59E0B") else C.primary, 99)
+            }, LinearLayout.LayoutParams(dp(32), dp(32)))
             val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
             head.addView(label(st.title, 16f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.1f) })
             val place = listOf(st.district, listOf(st.city, st.state).filter { it.isNotBlank() }.joinToString("/")).filter { it.isNotBlank() }.joinToString(" · ")
@@ -365,16 +612,35 @@ class MainActivity : Activity() {
 
     /** Ações da parada: juntar com outra, separar, remover. */
     private fun stopActions(st: Organizer.Stop) {
-        val opts = arrayOf("Juntar com outra parada…", "Separar (cada número vira uma parada)", "Remover esta parada")
+        val opts = arrayOf("Corrigir endereço…", "Juntar com outra parada…", "Separar (cada número vira uma parada)", "Remover esta parada")
         AlertDialog.Builder(this).setTitle(st.title).setItems(opts) { _, which ->
             when (which) {
-                0 -> chooseMerge(st)
-                1 -> { Organizer.separate(this, st); refresh() }
-                2 -> AlertDialog.Builder(this).setTitle("Remover parada?").setMessage("${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
+                0 -> correctStop(st)
+                1 -> chooseMerge(st)
+                2 -> { Organizer.separate(this, st); refresh() }
+                3 -> AlertDialog.Builder(this).setTitle("Remover parada?").setMessage("${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
                     .setPositiveButton("Remover") { _, _ -> Store.removeAll(this, st.clients.map { it.first }); refresh() }
                     .setNegativeButton("Cancelar", null).show()
             }
         }.show()
+    }
+
+    /** Corrige rua e número; o app lembra a correção nas próximas listas. */
+    private fun correctStop(st: Organizer.Stop) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val street = android.widget.EditText(this).apply { setText(st.street); hint = "Rua"; inputType = android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_CLASS_TEXT }
+        val number = android.widget.EditText(this).apply { setText(st.number); hint = "Número"; inputType = android.text.InputType.TYPE_CLASS_TEXT }
+        box.addView(label("Rua", 12f, C.mute)); box.addView(street)
+        box.addView(label("Número", 12f, C.mute).apply { setPadding(0, dp(10), 0, 0) }); box.addView(number)
+        box.addView(label("Os complementos (bloco, apto, casa) de cada cliente são mantidos.", 12f, C.mute).apply { setPadding(0, dp(10), 0, 0) })
+        AlertDialog.Builder(this).setTitle("Corrigir endereço").setView(box)
+            .setPositiveButton("Salvar") { _, _ ->
+                if (street.text.isNotBlank()) {
+                    Organizer.correct(this, st, street.text.toString(), number.text.toString())
+                    refresh()
+                    Toast.makeText(this, "Corrigido. O PackRota vai lembrar.", Toast.LENGTH_SHORT).show()
+                }
+            }.setNegativeButton("Cancelar", null).show()
     }
 
     /** Lista as outras paradas (as da mesma rua primeiro) para juntar. */
@@ -392,20 +658,34 @@ class MainActivity : Activity() {
     private fun refresh() {
         items = Store.all(this)
         stops = Organizer.stops(this, items)
+        stopNo.clear(); stops.forEachIndexed { i, st -> stopNo[st] = i + 1 }
+        val review = stops.count { it.review != null }
+        shown = if (onlyReview) stops.filter { it.review != null } else stops
         statDeliveries.text = items.size.toString()
         statPackages.text = items.sumOf { it.count.coerceAtLeast(1) }.toString()
         statHoods.text = stops.size.toString()
-        countChip.text = stops.size.toString()
         val direct = ReaderService.isEnabled(this)
         statusDot.background = rounded(if (direct) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
         statusText.text = if (direct) "Leitura ativa" else "Leitura desligada"
-        empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
         val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
         appLine.text = android.text.Html.fromHtml(
             "Ao iniciar, abre: <b>" + android.text.TextUtils.htmlEncode(appName ?: "escolher app") + "</b> &nbsp;<font color='#2F4BFF'>trocar</font>",
             android.text.Html.FROM_HTML_MODE_LEGACY)
         renderMainButton()
+
+        // guia Paradas: filtros
+        chipAll.text = "Todas (${stops.size})"
+        chipReview.text = "⚠ Revisar ($review)"
+        chipAll.background = rounded(if (!onlyReview) C.primary else Color.WHITE, 99, if (!onlyReview) null else C.line)
+        chipAll.setTextColor(if (!onlyReview) Color.WHITE else C.ink)
+        chipReview.background = rounded(if (onlyReview) Color.parseColor("#F59E0B") else Color.WHITE, 99, if (onlyReview) null else C.line)
+        chipReview.setTextColor(if (onlyReview) Color.WHITE else C.ink)
+        paradasEmpty.text = if (onlyReview && stops.isNotEmpty()) "Nada para revisar. Tudo certo!" else "Nenhuma parada ainda. Use a guia Coleta para ler a lista do app de entregas."
+        paradasEmpty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
+
+        if (currentTab == 2) renderBipagem()
+        if (currentTab == 3) renderResumo()
     }
 
     // ---------------- app de entregas ----------------
@@ -459,7 +739,7 @@ class MainActivity : Activity() {
     private fun confirmClear() {
         if (items.isEmpty()) return
         AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar as ${items.size} entregas capturadas.")
-            .setPositiveButton("Apagar") { _, _ -> Store.clear(this); refresh() }
+            .setPositiveButton("Apagar") { _, _ -> Store.clear(this); ScanStore.resetRound(this); refresh() }
             .setNegativeButton("Cancelar", null).show()
     }
 
