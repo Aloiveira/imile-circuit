@@ -84,7 +84,7 @@ object Same {
             district = pick(best.district, other.district),
             city = pick(best.city, other.city),
             state = pick(best.state, other.state),
-            count = if (b.count > 0) b.count else a.count    // o iMile atualiza o número: vale a leitura mais recente
+            count = if (b.count > 0) b.count else a.count    // o app de entregas atualiza o número: vale a leitura mais recente
         )
     }
 }

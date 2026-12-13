@@ -151,7 +151,7 @@ class MainActivity : Activity() {
         })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
         titles.addView(label("PackRota", 24f, Color.WHITE, true))
-        titles.addView(label("Endereços do iMile direto na sua rota", 13f, Color.argb(190, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
+        titles.addView(label("Do app de entregas direto para a sua rota", 13f, Color.argb(190, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
         top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         h.addView(top)
 

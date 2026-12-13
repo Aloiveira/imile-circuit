@@ -255,9 +255,18 @@ class ReaderService : AccessibilityService() {
         val n0 = Store.add(this, found)
         ui { updateCount() }
         if (pendingNames.isEmpty() || !allowOcr) {
+            nextScrollPx = null
             lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
             done(n0); return
         }
+        // modo com foto: a próxima rolagem para exatamente no começo do primeiro card que não coube inteiro
+        val list = listRect(root)
+        val complete = cards(nodes, list)
+        nextScrollPx = if (list != null) {
+            val lastDone = complete.maxOfOrNull { it.box.bottom }
+            val dist = if (lastDone != null) lastDone - list.top - dp(12) else (list.height() * 0.4).toInt()
+            dist.coerceIn((list.height() * 0.25).toInt(), (list.height() * 0.8).toInt())
+        } else null
         busy = true
         ui {
             overlay?.alpha = 0f                  // só no modo reserva (OCR): a bolha não pode cobrir o texto
@@ -266,6 +275,8 @@ class ReaderService : AccessibilityService() {
     }
 
     @Volatile private var lastPageSig = ""
+    /** Quando a página foi lida por foto: quanto rolar (px) para o próximo card aparecer inteiro. */
+    @Volatile private var nextScrollPx: Int? = null
 
     private fun shoot(done: (Int) -> Unit, tries: Int, skip: Set<String>) {
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -418,6 +429,13 @@ class ReaderService : AccessibilityService() {
             val root = rootInActiveWindow
             if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return@capture }
             val list = biggestScrollable(root!!)
+            val px = nextScrollPx
+            if (px != null && list != null) {
+                // endereço lido por foto: rola só até o próximo card não lido (nenhum card fica cortado para sempre)
+                val r = Rect().also { list.getBoundsInScreen(it) }
+                swipeBy(r, px) { settle { readPage() } }
+                return@capture
+            }
             val ok = list?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
             when {
                 ok -> { actionScrollWorks = true; settle { readPage() } }
@@ -477,6 +495,30 @@ class ReaderService : AccessibilityService() {
             override fun onCancelled(gestureDescription: GestureDescription?) { next() }
         }
         if (!dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), cb, null)) next()
+    }
+
+    /** Arrasta a lista exatamente px pixels para cima e segura no fim (sem deslizar). */
+    private fun swipeBy(list: Rect, px: Int, then: () -> Unit) {
+        val x = list.centerX().toFloat()
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val y1 = (list.bottom - dp(16)).toFloat()
+        val y2 = (y1 - px - slop).coerceAtLeast((list.top + dp(8)).toFloat())
+        val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 380L, true)
+        val next = { worker.post { then() }; Unit }
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                val hold = Path().apply { moveTo(x, y2); lineTo(x, y2 + 1f) }
+                val stay = stroke.continueStroke(hold, 0, 120L, false)
+                val ok2 = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
+                    override fun onCancelled(gestureDescription: GestureDescription?) { next() }
+                }, null)
+                if (!ok2) next()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) { next() }
+        }, null)
+        if (!ok) next()
     }
 
     private fun biggestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
