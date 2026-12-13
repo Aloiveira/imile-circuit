@@ -298,7 +298,7 @@ class MainActivity : Activity() {
         resumoBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(resumoBody)
 
-        box.addView(section("Ganho do dia", "Informe quanto você recebe por pacote."))
+        box.addView(section("Valor do pacote hoje", "Quanto você recebe por pacote. Usado no ganho de hoje e guardado no histórico."))
         val pc = card()
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         row.addView(label("R$ por pacote", 15f, C.ink, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -323,13 +323,31 @@ class MainActivity : Activity() {
         box.addView(section("Memória da região", "O PackRota aprende ruas, correções e condomínios que você junta. Fica só no seu celular."))
         box.addView(memoriaBody)
         historyBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(section("Últimos dias"))
+        box.addView(section("Últimos dias", "Pacotes, paradas e ganho de cada dia."))
         box.addView(historyBody)
         return scrollPage(box)
     }
 
     private lateinit var memoriaBody: LinearLayout
     private lateinit var historyBody: LinearLayout
+
+    /** Informa (ou corrige) o valor do pacote de um dia do histórico. */
+    private fun editDayValue(key: String, label: String, current: Double) {
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "0,00"; if (current > 0) setText(String.format(Locale("pt", "BR"), "%.2f", current)); setSelectAllOnFocus(true)
+        }
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+        AlertDialog.Builder(this).setTitle("Valor do pacote — $label").setView(box)
+            .setPositiveButton("Salvar") { _, _ ->
+                val v = input.text.toString().replace(',', '.').toDoubleOrNull() ?: return@setPositiveButton
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                if (key == today) { priceInput.setText(input.text.toString()); return@setPositiveButton }
+                val hist = org.json.JSONObject(prefs.getString("historico", "{}")!!)
+                hist.optJSONObject(key)?.let { it.put("valor", v); prefs.edit().putString("historico", hist.toString()).apply() }
+                renderResumo()
+            }.setNegativeButton("Cancelar", null).show()
+    }
 
     private fun price(): Double = prefs.getString("valor_pacote", "")!!.replace(',', '.').toDoubleOrNull() ?: 0.0
     private fun money(v: Double) = java.text.NumberFormat.getCurrencyInstance(Locale("pt", "BR")).format(v)
@@ -389,25 +407,38 @@ class MainActivity : Activity() {
         })
         memoriaBody.addView(mc)
 
-        // histórico (guarda o dia de hoje)
+        // histórico: cada dia guarda os pacotes, as paradas e o valor do pacote daquele dia
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val hist = org.json.JSONObject(prefs.getString("historico", "{}")!!)
-        if (pac > 0) hist.put(today, org.json.JSONObject().put("pac", pac).put("paradas", stops.size).put("ganho", pac * price()))
+        if (pac > 0) hist.put(today, org.json.JSONObject().put("pac", pac).put("paradas", stops.size).put("valor", price()))
         val keys = hist.keys().asSequence().sortedDescending().toList()
         keys.drop(30).forEach { hist.remove(it) }
         prefs.edit().putString("historico", hist.toString()).apply()
         historyBody.removeAllViews()
         val hc = card()
         if (keys.isEmpty()) hc.addView(label("Ainda sem histórico.", 13f, C.mute))
+        else hc.addView(label("Toque num dia para informar o valor do pacote daquele dia.", 12f, C.mute).apply { setPadding(0, 0, 0, dp(6)) })
+        var week = 0.0
         keys.take(7).forEach { k ->
             val o = hist.getJSONObject(k)
+            val valor = if (o.has("valor")) o.optDouble("valor", 0.0) else o.optDouble("ganho", 0.0) / o.optInt("pac", 1).coerceAtLeast(1)
+            val ganho = o.optInt("pac") * valor
+            week += ganho
             val d = runCatching { SimpleDateFormat("dd/MM", Locale.US).format(SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(k)!!) }.getOrDefault(k)
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, dp(6)) }
-            r.addView(label(d, 14f, C.ink, true), LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
-            r.addView(label("${o.optInt("pac")} pacotes · ${o.optInt("paradas")} paradas", 13f, C.mute), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (o.optDouble("ganho", 0.0) > 0) r.addView(label(money(o.optDouble("ganho")), 13f, C.ok, true))
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(9), dp(4), dp(9))
+                background = touchable(rounded(Color.TRANSPARENT, 10), Color.argb(25, 47, 75, 255)); isClickable = true
+                setOnClickListener { editDayValue(k, d, valor) }
+            }
+            r.addView(label(if (k == today) "Hoje" else d, 14f, C.ink, true), LinearLayout.LayoutParams(dp(54), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val mid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            mid.addView(label("${o.optInt("pac")} pacotes · ${o.optInt("paradas")} paradas", 13f, C.ink))
+            mid.addView(label(if (valor > 0) "${money(valor)} por pacote" else "valor não informado", 11.5f, C.mute).apply { setPadding(0, dp(2), 0, 0) })
+            r.addView(mid, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(label(if (ganho > 0) money(ganho) else "—", 14f, if (ganho > 0) C.ok else C.mute, true))
             hc.addView(r)
         }
+        if (week > 0) hc.addView(label("Total dos últimos dias: ${money(week)}", 14f, C.ok, true).apply { setPadding(dp(4), dp(10), dp(4), 0) })
         historyBody.addView(hc)
     }
 

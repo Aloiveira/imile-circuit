@@ -10,8 +10,8 @@ android {
         applicationId = "br.app.imilecircuit"
         minSdk = 30
         targetSdk = 34
-        versionCode = 17
-        versionName = "5.0"
+        versionCode = 18
+        versionName = "5.1"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
