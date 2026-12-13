@@ -31,6 +31,13 @@ object Store {
         byName.getOrPut(norm(d.name)) { mutableListOf() }.let { if (i !in it) it += i }
     }
 
+    /** Mesmo número de casa (ou a leitura parcial não tem número nenhum para comparar). */
+    private fun sameHouse(a: Delivery, b: Delivery): Boolean {
+        val na = Regex("\\d+").find(a.raw)?.value?.trimStart('0')
+        val nb = Regex("\\d+").find(b.raw)?.value?.trimStart('0')
+        return na == null || nb == null || na == nb
+    }
+
     @Synchronized
     fun all(ctx: Context): List<Delivery> { load(ctx); return items.toList() }
 
@@ -57,7 +64,9 @@ object Store {
             }
             val nm = norm(d.name)
             val candidates = if (nm.isNotEmpty()) (byName[nm].orEmpty() + byName[""].orEmpty()) else items.indices.toList()
+            // leitura parcial x completa do MESMO cliente (mesmo nome e quantidade): junta, ficando com a completa
             val i = candidates.firstOrNull { Same.delivery(items[it], d) }
+                ?: candidates.firstOrNull { (items[it].partial || d.partial) && norm(items[it].name) == nm && items[it].count == d.count && sameHouse(items[it], d) }
             if (i == null) {
                 items += d; index(items.size - 1, d); n++
             } else {
@@ -100,7 +109,8 @@ object Store {
                 val o = a.getJSONObject(k)
                 items += Delivery(
                     o.optString("name"), o.optString("street"), o.optString("number"), o.optString("comp"),
-                    o.optString("district"), o.optString("city"), o.optString("state"), o.optInt("count", 1), o.optString("raw")
+                    o.optString("district"), o.optString("city"), o.optString("state"), o.optInt("count", 1), o.optString("raw"),
+                    o.optBoolean("partial", false)
                 )
             }
         }
@@ -113,7 +123,7 @@ object Store {
         items.forEach {
             a.put(JSONObject().put("name", it.name).put("street", it.street).put("number", it.number)
                 .put("comp", it.complement).put("district", it.district).put("city", it.city)
-                .put("state", it.state).put("count", it.count).put("raw", it.raw))
+                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial))
         }
         val data = runCatching { Vault.encrypt(a.toString()) }.getOrElse { a.toString() }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", data).apply()

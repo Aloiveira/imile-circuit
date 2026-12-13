@@ -66,7 +66,10 @@ class ReaderService : AccessibilityService() {
     }
 
     private data class TextNode(val text: String, val r: Rect)
-    private data class Card(val name: String, val count: Int, val box: Rect, val nameTop: Int)
+    private data class Card(val name: String, val count: Int, val box: Rect, val nameTop: Int, val complete: Boolean, val next: String) {
+        /** Identifica o card mesmo com dois clientes de mesmo nome: inclui o nome do card seguinte. */
+        val key: String get() = norm(name) + "#" + count + "#" + norm(next)
+    }
     private data class Word(val text: String, val r: Rect)
 
     private val main = Handler(Looper.getMainLooper())
@@ -103,6 +106,7 @@ class ReaderService : AccessibilityService() {
     override fun onServiceConnected() {
         running = true
         deliveryPkg = prefsPkg()
+        main.postDelayed(watchdog, 700)
         if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null) showOverlay()
     }
 
@@ -128,14 +132,37 @@ class ReaderService : AccessibilityService() {
      * Decide pela janela que está realmente aberta (não pelo app que mandou o evento):
      * notificação do WhatsApp, teclado ou barra do sistema não fazem a bolha sumir.
      */
-    private val visibility = Runnable {
-        val active = rootInActiveWindow?.packageName?.toString() ?: return@Runnable
-        val target = deliveryPkg ?: return@Runnable
+    private val visibility = Runnable { checkVisibility() }
+
+    /**
+     * Mostra a bolha sempre que o app de entregas estiver na tela, e esconde fora dele.
+     * Olha a janela de APLICATIVO ativa (ignora a própria bolha, notificações, teclado e barra do sistema).
+     */
+    private fun checkVisibility() {
+        val target = deliveryPkg ?: prefsPkg()?.also { deliveryPkg = it } ?: return
+        val active = activeAppPackage() ?: return
         when {
-            active == target -> showOverlay()
+            active == target -> if (overlay == null) showOverlay()
             active == packageName -> { stopScan(null); hideOverlay() }
             active.startsWith("com.android.systemui") || active.contains("inputmethod") || active.contains("keyboard") -> {}
             else -> { stopScan(null); hideOverlay() }
+        }
+    }
+
+    private fun activeAppPackage(): String? {
+        val app = runCatching {
+            windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+                ?: windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
+        }.getOrNull()
+        return app?.root?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
+    }
+
+    /** Vigia leve: confere a tela a cada 0,7 s. Garante a bolha toda vez que você volta ao app de entregas. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running) return
+            if (!scanning) checkVisibility()
+            main.postDelayed(this, 700)
         }
     }
 
@@ -227,7 +254,8 @@ class ReaderService : AccessibilityService() {
             var bottom = tag?.r?.top ?: nextTop ?: list?.bottom ?: return@forEachIndexed
             if (list != null) bottom = minOf(bottom, list.bottom)
             if (bottom - r.bottom < 20) return@forEachIndexed
-            out += Card(t.first, t.second, Rect(r.left - 10, r.bottom, w, bottom), r.top)
+            val complete = tag != null && (list == null || tag.r.bottom <= list.bottom)
+            out += Card(t.first, t.second, Rect(r.left - 10, r.bottom, w, bottom), r.top, complete, names.getOrNull(i + 1)?.first ?: "")
         }
         return out
     }
@@ -253,7 +281,7 @@ class ReaderService : AccessibilityService() {
         val found = direct(nodes)
         val got = found.map { norm(it.name) }.toSet()
         val known = got + recentNames()
-        val pendingNames = cards(nodes, null).filter { norm(it.name) + "#" + it.count !in known && norm(it.name) !in got }
+        val pendingNames = cards(nodes, null).filter { it.key !in known && norm(it.name) !in got }
         val n0 = Store.add(this, found)
         ui { updateCount() }
         if (pendingNames.isEmpty() || !allowOcr) {
@@ -296,7 +324,7 @@ class ReaderService : AccessibilityService() {
 
     private fun process(bmp: Bitmap, nodes: List<TextNode>, list: Rect?, skip: Set<String>, done: (Int) -> Unit) {
         val all = cards(nodes, list)
-        val cards = all.filter { norm(it.name) + "#" + it.count !in skip && norm(it.name) !in skip }
+        val cards = all.filter { it.key !in skip && norm(it.name) !in skip }
         if (cards.isEmpty()) {
             nextScrollPx = list?.height()
             lastDump = dump(nodes, cards, emptyList())
@@ -320,6 +348,11 @@ class ReaderService : AccessibilityService() {
                     read += "${c.name} (${c.count}) -> $addr"
                     val d = Address.split(addr, c.name, c.count)
                     if (d != null) { found += d; rememberName(c) }
+                    else if (c.complete) {
+                        // estava inteiro na tela e mesmo assim não deu para ler: NÃO descarta — guarda para conferir
+                        found += Address.loose(addr, c.name, c.count); rememberName(c)
+                        read[read.size - 1] = read.last() + "  [parcial: conferir]"
+                    }
                     else if (firstUnread == null || c.nameTop < firstUnread!!.nameTop) firstUnread = c
                 }
                 // rola o máximo possível: até o primeiro card que não deu para ler inteiro (ou a página toda)
@@ -340,7 +373,7 @@ class ReaderService : AccessibilityService() {
     // nomes lidos nas últimas páginas (os cards que se repetem entre uma página e outra não são lidos de novo)
     private val recent = ArrayDeque<MutableSet<String>>()
     @Synchronized private fun recentNames(): Set<String> = recent.flatten().toSet()
-    @Synchronized private fun rememberName(c: Card) { if (recent.isEmpty()) recent.addLast(mutableSetOf()); recent.last() += norm(c.name) + "#" + c.count }
+    @Synchronized private fun rememberName(c: Card) { if (recent.isEmpty()) recent.addLast(mutableSetOf()); recent.last() += c.key }
     @Synchronized private fun newPage() { recent.addLast(mutableSetOf()); while (recent.size > 3) recent.removeFirst() }
 
     private fun fullPage(root: AccessibilityNodeInfo): Int? = listRect(root)?.let { it.height() - dp(8) }

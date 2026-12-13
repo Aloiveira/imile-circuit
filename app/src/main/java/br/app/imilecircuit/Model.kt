@@ -12,7 +12,9 @@ data class Delivery(
     val city: String,
     val state: String,
     val count: Int,
-    val raw: String
+    val raw: String,
+    /** true = o endereço não foi lido inteiro (fica marcado para conferir; nunca é descartado). */
+    val partial: Boolean = false
 ) {
     val line1: String
         get() = buildString {
@@ -41,7 +43,27 @@ object Address {
     private fun toUf(s: String): String? {
         val n = norm(s)
         if (n.length == 2 && states.values.any { it.equals(n, true) }) return n.uppercase()
-        return states[n]
+        states[n]?.let { return it }
+        // tolera pequeno erro de leitura no nome do estado ("Sao Pauio", "Sāo Paulo")
+        if (n.length < 4) return null
+        val best = states.keys.maxByOrNull { Same.ratio(it.replace(" ", ""), n.replace(" ", "")) } ?: return null
+        return if (Same.ratio(best.replace(" ", ""), n.replace(" ", "")) >= 0.8) states[best] else null
+    }
+
+    /**
+     * Quando a leitura completa falha num card que estava INTEIRO na tela: guarda a entrega mesmo assim,
+     * com o que deu para ler, marcada para conferir. Assim nenhuma entrega fica de fora.
+     */
+    fun loose(full: String, name: String, count: Int): Delivery {
+        val s = full.replace(Regex("\\s+"), " ").trim(',', ' ', '.')
+        val parts = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val first = parts.firstOrNull() ?: s
+        val m = numberSplit.find(first)
+        val street = (m?.groupValues?.get(1) ?: first).trim(' ', ',').ifBlank { "Endereço não lido" }
+        val number = m?.groupValues?.get(2) ?: ""
+        val comp = m?.groupValues?.get(3)?.trim(' ', ',', '-') ?: ""
+        val district = parts.getOrNull(1) ?: ""
+        return Delivery(name, street, number, comp, district, parts.getOrNull(2) ?: "", "", count, s.ifBlank { name }, partial = true)
     }
 
     /** Devolve null se o endereço não terminar em "Cidade,Estado" (lido cortado). */

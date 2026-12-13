@@ -75,6 +75,12 @@ object Same {
 
     /** Junta duas leituras da mesma entrega: fica com a leitura mais completa e preenche o que faltar. */
     fun merge(a: Delivery, b: Delivery): Delivery {
+        // leitura completa sempre vence a parcial
+        if (a.partial != b.partial) {
+            val full = if (a.partial) b else a
+            val part = if (a.partial) a else b
+            return full.copy(count = if (b.count > 0) b.count else a.count, name = if (part.name.length > full.name.length) part.name else full.name)
+        }
         val (best, other) = if (b.raw.length > a.raw.length) b to a else a to b
         fun pick(x: String, y: String) = if (x.isBlank()) y else x
         return best.copy(

@@ -187,6 +187,7 @@ object Organizer {
     private fun review(clients: List<Pair<Delivery, Norm>>, rep: Norm, number: String): String? {
         val numbers = clients.map { it.second.number }.filter { it.isNotEmpty() }.distinct()
         return when {
+            clients.any { it.first.partial } -> "Endereço não lido por inteiro — confira"
             number.isEmpty() -> "Sem número da casa — confira"
             numbers.size > 1 -> "Juntado por condomínio (nº ${numbers.joinToString(" e ")})"
             plain(rep.street.substringBefore(' ')) !in TYPE_NAMES -> "Confira o tipo da rua (Rua, Avenida…)"
