@@ -80,6 +80,13 @@ object Store {
     }
 
     @Synchronized
+    fun removeAll(ctx: Context, list: List<Delivery>) {
+        load(ctx)
+        val keys = list.map { key(it) }.toSet()
+        if (items.removeAll { key(it) in keys }) { reindex(); save(ctx) }
+    }
+
+    @Synchronized
     fun clear(ctx: Context) { load(ctx); items.clear(); reindex(); save(ctx) }
 
     private fun load(ctx: Context) {

@@ -11,36 +11,26 @@ object Xlsx {
         "Recipient Name", "Package Count", "Notes"
     )
 
-    /** Clientes no mesmo endereço viram UMA parada, com a soma dos pacotes. */
-    fun stops(list: List<Delivery>): List<List<Delivery>> {
-        val groups = mutableListOf<MutableList<Delivery>>()
-        val byNumber = HashMap<String, MutableList<MutableList<Delivery>>>()   // só compara com quem tem o mesmo número
-        for (d in list) {
-            val num = Regex("\\d+").find(d.raw.ifBlank { d.number })?.value?.trimStart('0') ?: ""
-            val bucket = byNumber.getOrPut(num) { mutableListOf() }
-            val g = bucket.firstOrNull { Same.samePlace(it[0], d) }
-            if (g != null) g += d else mutableListOf(d).also { groups += it; bucket += it }
+    /**
+     * Uma linha por PARADA (prédio/casa), já organizada pelo Organizador:
+     *  - Address Line 1: "Rua Francisco Caminhoa, 162"  (só rua e número: o Circuit acha certo)
+     *  - Address Line 2: bairro
+     *  - Package Count: soma dos pacotes; nomes e apartamentos vão nas notas
+     */
+    fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.map { s ->
+        val names = s.clients.map { it.first.name }.filter { it.isNotBlank() }.distinct()
+        val detail = s.clients.joinToString(" | ") { (d, n) ->
+            val pac = d.count.coerceAtLeast(1)
+            listOf(d.name.ifBlank { "?" }, n.comp).filter { it.isNotBlank() }.joinToString(" - ") +
+                (if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "") + " · $pac pac."
         }
-        return groups
-    }
-
-    fun rows(list: List<Delivery>): List<List<String>> = stops(list).map { g ->
-        val first = g[0]
-        val packages = g.sumOf { it.count.coerceAtLeast(1) }
-        val comps = g.map { it.complement }.filter { it.isNotBlank() }.distinct()
-        val names = g.map { it.name }.filter { it.isNotBlank() }.distinct()
-        val notes = if (g.size == 1) first.raw
-            else g.joinToString(" | ") { d ->
-                val n = d.count.coerceAtLeast(1)
-                listOf(d.name.ifBlank { "?" }, d.complement).filter { it.isNotBlank() }.joinToString(" - ") + " ($n pac.)"
-            }
         listOf(
-            first.line1,
-            if (comps.size == 1) comps[0] else "",
-            first.city, first.state, "", "Brasil",
-            names.joinToString(" / "),
-            packages.toString(),
-            notes
+            s.title,
+            s.district,
+            s.city, s.state, "", "Brasil",
+            names.joinToString(" / ").take(250),
+            s.packages.toString(),
+            detail.take(1000)
         )
     }
 
