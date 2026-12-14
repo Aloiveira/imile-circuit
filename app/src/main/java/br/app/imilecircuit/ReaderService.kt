@@ -628,9 +628,14 @@ class ReaderService : AccessibilityService() {
 
     private var countView: TextView? = null
 
+    private var countSub: TextView? = null
+    private var dockRight = true
+    private var snapping = false
+
     private fun updateCount() {
         val n = Store.packages(this)
-        countView?.text = if (total != null) "$n/$total" else n.toString()
+        countView?.text = n.toString()
+        countSub?.text = total?.let { "de $it" } ?: "pacotes"
     }
 
     /**
@@ -653,10 +658,11 @@ class ReaderService : AccessibilityService() {
         }
         val bub = BubbleView(this)
         capsule.addView(bub)
-        val cnt = label("0", 15f, C.ink, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+        val cnt = label("0", 17f, C.ink, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 1 }
         capsule.addView(cnt, LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
-        capsule.addView(label("pacotes", 10f, C.mute).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(6)) },
-            LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
+        val sub = label("pacotes", 10f, C.mute).apply { gravity = Gravity.CENTER; setPadding(0, dp(1), 0, dp(6)); maxLines = 1 }
+        capsule.addView(sub, LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
+        countSub = sub
         capsule.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(dp(28), dp(1)))
         capsule.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_check)
@@ -674,7 +680,7 @@ class ReaderService : AccessibilityService() {
         val fb = label("", 12f, Color.WHITE, true).apply {
             background = rounded(Color.argb(240, 16, 21, 48), 12)
             setPadding(dp(10), dp(7), dp(10), dp(7)); visibility = View.GONE; gravity = Gravity.CENTER
-            maxWidth = dp(150)
+            maxWidth = dp(140)
         }
         root.addView(fb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
@@ -682,7 +688,7 @@ class ReaderService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -709,6 +715,16 @@ class ReaderService : AccessibilityService() {
             true
         }
         bub.setOnTouchListener(drag)
+        dockRight = params.x > dm.widthPixels / 2
+        root.gravity = if (dockRight) Gravity.END else Gravity.START
+        root.addOnLayoutChangeListener { v, l, _, r, b, ol, _, or_, ob ->
+            if (dragging || snapping) return@addOnLayoutChangeListener
+            if (r - l == or_ - ol && b == ob) return@addOnLayoutChangeListener
+            val sw = resources.displayMetrics.widthPixels; val sh = resources.displayMetrics.heightPixels
+            val nx = if (dockRight) sw - v.width else 0
+            val ny = params.y.coerceIn(dp(24), maxOf(dp(24), sh - v.height - dp(48)))
+            if (nx != params.x || ny != params.y) { params.x = nx; params.y = ny; runCatching { wm.updateViewLayout(v, params) } }
+        }
 
         // usa a sobreposição de tela quando permitida; senão, a janela da acessibilidade
         val types = buildList {
@@ -735,12 +751,16 @@ class ReaderService : AccessibilityService() {
 
     private fun snapToEdge(wm: WindowManager, v: View, p: WindowManager.LayoutParams) {
         val w = resources.displayMetrics.widthPixels
-        val target = if (p.x + v.width / 2 < w / 2) 0 else w - v.width
+        dockRight = p.x + v.width / 2 >= w / 2
+        (v as? LinearLayout)?.gravity = if (dockRight) Gravity.END else Gravity.START
+        val target = if (dockRight) w - v.width else 0
+        snapping = true
         android.animation.ValueAnimator.ofInt(p.x, target).apply {
             duration = 220; interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { p.x = it.animatedValue as Int; if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, p) } }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
+                    snapping = false
                     getSharedPreferences("config", MODE_PRIVATE).edit().putInt("bolha_x", p.x).putInt("bolha_y", p.y).apply()
                 }
             })

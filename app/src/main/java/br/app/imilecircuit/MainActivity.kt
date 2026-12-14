@@ -178,6 +178,11 @@ class MainActivity : Activity() {
         headerSub = label("Do app de entregas direto para a sua rota", 13f, Color.argb(200, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) }
         titles.addView(headerSub)
         top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings); setPadding(dp(9), dp(9), dp(9), dp(9))
+            background = touchable(rounded(Color.argb(38, 255, 255, 255), 99)); contentDescription = "Ajustes"
+            setOnClickListener { openSettings() }
+        }, LinearLayout.LayoutParams(dp(42), dp(42)))
         h.addView(top)
 
         // status da leitura (guia Coleta)
@@ -254,16 +259,13 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         actionHolder = FrameLayout(this)
         box.addView(actionHolder)
-        appLine = label("", 13f, C.mute).apply {
-            setPadding(dp(4), dp(14), dp(4), dp(4))
-            setOnClickListener { chooseDeliveryApp(openAfter = false) }
-        }
-        box.addView(appLine)
-        box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(Color.WHITE, 16, C.line), C.danger) { confirmClear() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
-        box.addView(label("Apaga as entregas e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+        // "Ao iniciar, abre" fica nos Ajustes (engrenagem no topo); o texto continua sendo atualizado aqui
+        appLine = label("", 13f, C.mute)
         box.addView(section("Como usar"))
         box.addView(buildEmpty(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(Color.WHITE, 16, C.line), C.danger) { confirmClear() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
+        box.addView(label("Apaga as entregas e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), dp(8)) })
         return scrollPage(box)
     }
 
@@ -708,11 +710,6 @@ class MainActivity : Activity() {
             else openGuide()
         }.apply { if (ready) lift(6); minimumHeight = dp(60) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (overlayOk && readerOk) 0 else 12) })
-        if (ready) {
-            col.addView(label("Na lista do app de entregas, toque na bolha laranja: o PackRota vai ao topo, desce a lista sozinho e lê cada entrega.", 13f, C.ok, true)
-                .apply { setPadding(dp(4), dp(10), dp(4), 0); setLineSpacing(0f, 1.2f) })
-            col.addView(link("Copiar diagnóstico") { copyDiagnostic() })
-        }
         actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
@@ -762,6 +759,18 @@ class MainActivity : Activity() {
         b.show()
     }
 
+    /** Ajustes (engrenagem no topo): coisas que não precisam ficar na tela principal. */
+    private fun openSettings() {
+        val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
+        sheet("Ajustes", null, listOf(
+            SheetItem("App de entregas", "Ao iniciar, abre: ${appName ?: "escolher app"} · tocar para trocar", iconRes = R.drawable.ic_scan, tint = C.primary) {
+                chooseDeliveryApp(openAfter = false)
+            },
+            SheetItem("Guia de ativação", "Passo a passo animado para ligar a leitura e a bolha", iconRes = R.drawable.ic_play, tint = C.primary) { openGuide() },
+            SheetItem("Copiar diagnóstico", "Avançado: só se o suporte pedir", iconRes = R.drawable.ic_list, tint = C.mute) { copyDiagnostic() }
+        ))
+    }
+
     private fun copyDiagnostic() {
         val dump = ReaderService.lastDump
         if (dump.isBlank()) {
@@ -788,9 +797,9 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(60), dp(60)))
         card.addView(label("Passo a passo", 17f, C.ink, true).apply { setPadding(0, dp(14), 0, dp(14)) })
         val steps = listOf(
-            "Toque em Ativar leitura (só na primeira vez).",
+            "Ative a leitura (só na primeira vez) — o guia mostra cada toque.",
             "Toque em Abrir app de entregas e vá para a lista.",
-            "Toque na bolha laranja: o PackRota rola a lista e lê tudo sozinho.",
+            "Na lista, toque na bolha do PackRota: ela vai ao topo, desce a lista sozinha e lê cada entrega.",
             "Na guia Paradas, revise o que tem ⚠ e toque em Gerar Excel.",
             "Na guia Bipagem, confira os pacotes e escreva o número da parada em cada um."
         )
@@ -885,6 +894,13 @@ class MainActivity : Activity() {
         if (st.review != null) opts += SheetItem("Está certo", "Marcar como revisada (sai do ⚠ na hora)", iconRes = R.drawable.ic_check, tint = C.ok) {
             Organizer.markReviewed(this, st); refresh()
             Toast.makeText(this, "Parada revisada ✓", Toast.LENGTH_SHORT).show()
+        }
+        st.clients.firstOrNull { it.second.suggest.isNotEmpty() }?.second?.suggest?.split('|')?.let { sg ->
+            val (rua, num) = sg[0] to sg.getOrElse(1) { "" }
+            opts += SheetItem("Usar sugestão", "$rua, $num", iconRes = R.drawable.ic_check, tint = C.primary) {
+                Organizer.correct(this, st, rua, num); refresh()
+                Toast.makeText(this, "Corrigido. O PackRota vai lembrar.", Toast.LENGTH_SHORT).show()
+            }
         }
         sheet("Parada $no", st.review?.let { "⚠ $it" } ?: st.title, opts + listOf(
             SheetItem("Corrigir endereço", "Rua e número; o app lembra da correção", iconRes = R.drawable.ic_pin, tint = C.orange) { correctStop(st) },

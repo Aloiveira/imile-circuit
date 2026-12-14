@@ -16,7 +16,8 @@ object Organizer {
 
     data class Norm(
         val street: String, val skey: String, val number: String, val comp: String,
-        val condo: String, val district: String, val city: String, val state: String
+        val condo: String, val district: String, val city: String, val state: String,
+        val suggest: String = ""      // "rua|número|complemento" sugerido quando o número vem antes da rua (só com sua confirmação)
     ) {
         val place: String get() = skey.replace(" ", "") + "|" + number
     }
@@ -74,7 +75,7 @@ object Organizer {
     fun normalize(ctx: Context, d: Delivery): Norm {
         val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
         val fixed = Memory.correctionFor(ctx, original)
-        val ck = original + "\u0000" + (fixed ?: "") + "\u0000" + d.street + "|" + d.district + "|" + d.city + "|" + d.state
+        val ck = Memory.gen.toString() + "\u0000" + original + "\u0000" + (fixed ?: "") + "\u0000" + d.street + "|" + d.district + "|" + d.city + "|" + d.state
         synchronized(this) { cache[ck] }?.let { return it }
         val n = normalizeNow(ctx, d, original, fixed)
         synchronized(this) { if (cache.size > 5000) cache.clear(); cache[ck] = n }
@@ -116,7 +117,7 @@ object Organizer {
                 else -> { comp += t; afterKeyword = t.length <= 2 }
             }
         }
-        val pretty = street.mapIndexed { k, w ->
+        fun prettyOf(ws: List<String>) = ws.mapIndexed { k, w ->
             val wl = plain(w).trim('.')
             when {
                 k == 0 && wl in TYPES -> TYPES.getValue(wl)
@@ -125,6 +126,7 @@ object Organizer {
                 else -> cap(w.trim('.'))
             }
         }.joinToString(" ")
+        val pretty = prettyOf(street)
         val condo = (CONDO.find(toks.drop(i).joinToString(" ")) ?: CONDO.find(first))?.groupValues?.get(2)?.let { plain(it).trim() } ?: ""
         // memória: usa o nome completo já conhecido da rua; aprende nomes completos novos
         val rawKey = streetKey(pretty)
@@ -132,7 +134,19 @@ object Organizer {
         val typed = plain(pretty.substringBefore(' ')) in TYPE_NAMES
         if (known == null && typed) Memory.learnStreet(ctx, rawKey, pretty)
         val finalStreet = known ?: pretty
-        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), number, comp.joinToString(" "), condo, district, city, state)
+        // "1900, Estrada Pirajussara…": não muda nada sozinho, só sugere (você confirma na parada)
+        var suggest = ""
+        if (toks.size >= 3 && NUM.matches(toks[0]) && plain(toks[1]).trim('.') in TYPES) {
+            val ws = toks.drop(1).takeWhile { !NUM.matches(it) && plain(it).trim('.') !in COMP }
+            var name = prettyOf(ws); var used = ws.size
+            for (k in ws.size downTo 2) {
+                val kn = Memory.knownStreet(ctx, streetKey(prettyOf(ws.take(k))))
+                if (kn != null) { name = kn; used = k; break }
+            }
+            val rest = (ws.drop(used) + toks.drop(1 + ws.size)).joinToString(" ")
+            suggest = name + "|" + toks[0].trimStart('0').ifEmpty { "0" } + "|" + rest
+        }
+        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), number, comp.joinToString(" "), condo, district, city, state, suggest)
     }
 
     private fun streetKey(street: String) = plain(street).replace('-', ' ').split(' ')
@@ -208,6 +222,7 @@ object Organizer {
         val numbers = clients.map { it.second.number }.filter { it.isNotEmpty() }.distinct()
         return when {
             clients.any { it.first.partial } -> "Endereço não lido por inteiro — confira"
+            clients.any { it.second.suggest.isNotEmpty() } -> "Número antes do nome da rua — confira a sugestão"
             number.isEmpty() -> "Sem número da casa — confira"
             numbers.size > 1 -> "Juntado por condomínio (nº ${numbers.joinToString(" e ")})"
             plain(rep.street.substringBefore(' ')) !in TYPE_NAMES -> "Confira o tipo da rua (Rua, Avenida…)"
@@ -290,7 +305,8 @@ object Organizer {
         markReviewed(ctx, st)
         st.clients.forEach { (d, n) ->
             val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
-            val first = listOf(street.trim(), number.trim(), n.comp).filter { it.isNotBlank() }.joinToString(" ")
+            val comp = if (n.suggest.isNotEmpty()) n.suggest.split('|').getOrElse(2) { "" } else n.comp
+            val first = listOf(street.trim(), number.trim(), comp).filter { it.isNotBlank() }.joinToString(" ")
             Memory.correct(ctx, original, listOf(first, n.district, n.city, n.state).joinToString(","))
         }
     }

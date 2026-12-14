@@ -16,6 +16,8 @@ object Memory {
     private val streets = HashMap<String, String>()        // chave da rua (sem espaços) -> nome bonito
     private val corrections = HashMap<String, String>()    // endereço original normalizado -> endereço corrigido
     private var dirty = false
+    /** Muda sempre que a memória muda: o cache do Organizador só vale para a mesma geração. */
+    @Volatile var gen = 0; private set
 
     @Synchronized
     private fun load(ctx: Context) {
@@ -66,7 +68,7 @@ object Memory {
         load(ctx)
         val k = skey.replace(" ", "")
         if (k.length < 4) return
-        if (streets[k] != pretty) { streets[k] = pretty; dirty = true }
+        if (streets[k] != pretty) { streets[k] = pretty; dirty = true; gen++ }
     }
 
     // ---------------- correções
@@ -76,7 +78,7 @@ object Memory {
 
     @Synchronized
     fun correct(ctx: Context, raw: String, fixed: String) {
-        load(ctx); corrections[norm(raw)] = fixed; dirty = true; save(ctx); Organizer.invalidate()
+        load(ctx); corrections[norm(raw)] = fixed; dirty = true; gen++; save(ctx); Organizer.invalidate()
     }
 
     // ---------------- painel
@@ -93,7 +95,7 @@ object Memory {
     @Synchronized
     fun clear(ctx: Context) {
         load(ctx)
-        streets.clear(); corrections.clear(); dirty = false; Organizer.invalidate()
+        streets.clear(); corrections.clear(); dirty = false; gen++; Organizer.invalidate()
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).edit().clear().apply()
     }
