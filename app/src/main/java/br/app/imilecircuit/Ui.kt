@@ -71,3 +71,25 @@ fun Context.pill(text: String, iconRes: Int, bg: Drawable, fg: Int, onClick: () 
     }
 
 fun View.lift(dpElev: Number) { elevation = context.dp(dpElev).toFloat() }
+
+/**
+ * Cartão branco com sombra suave em volta toda (sem a mancha cinza nas pontas da sombra do sistema).
+ * A sombra ocupa [spreadDp] em cada lado: some isso ao padding do cartão.
+ */
+fun Context.softCard(radiusDp: Number = 20, spreadDp: Int = 7, content: android.graphics.drawable.Drawable? = null): android.graphics.drawable.Drawable {
+    val layers = mutableListOf<android.graphics.drawable.Drawable>()
+    val insets = mutableListOf<IntArray>()
+    val steps = spreadDp
+    for (i in 0 until steps) {
+        val a = 3 + i * 2                                   // mais transparente por fora, um pouco mais forte perto do cartão
+        layers += rounded(Color.argb(a, 24, 34, 90), radiusDp.toFloat() + (steps - i))
+        val d = dp(i); val down = dp(1)
+        insets += intArrayOf(d, d + down / 2, d, maxOf(0, d - down))
+    }
+    val s = dp(steps)
+    layers += content ?: rounded(Color.WHITE, radiusDp)
+    insets += intArrayOf(s, s, s, s)
+    return android.graphics.drawable.LayerDrawable(layers.toTypedArray()).apply {
+        insets.forEachIndexed { k, v -> setLayerInset(k, v[0], v[1], v[2], v[3]) }
+    }
+}

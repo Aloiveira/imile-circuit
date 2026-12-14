@@ -128,8 +128,8 @@ class MainActivity : Activity() {
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 20, Color.parseColor("#EDEFF5"), 1); lift(1)
-        setPadding(dp(16), dp(14), dp(16), dp(14))
+        orientation = LinearLayout.VERTICAL; background = softCard(20, 7)
+        setPadding(dp(23), dp(21), dp(23), dp(21))
     }
 
     private fun scrollPage(body: LinearLayout): View = android.widget.ScrollView(this).apply {
@@ -1075,12 +1075,12 @@ class MainActivity : Activity() {
             val ctx = this@MainActivity
             val wrap = FrameLayout(ctx).apply {
                 layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                setPadding(dp(16), dp(6), dp(16), dp(6))
+                setPadding(dp(9), dp(0), dp(9), dp(0))
             }
             val card = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                background = touchable(rounded(Color.WHITE, 20), Color.argb(25, 47, 75, 255)); lift(1.5)
-                setPadding(dp(14), dp(14), dp(12), dp(12))
+                background = softCard(20, 7, touchable(rounded(Color.WHITE, 20), Color.argb(25, 47, 75, 255)))
+                setPadding(dp(21), dp(21), dp(19), dp(19))
                 isClickable = true
                 setOnClickListener { stopActions(st) }
             }
