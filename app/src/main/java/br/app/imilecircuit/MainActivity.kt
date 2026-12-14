@@ -135,7 +135,14 @@ class MainActivity : Activity() {
     }
 
     private var visibleNow = false
-    override fun onResume() { super.onResume(); visibleNow = true; refresh() }
+    override fun onResume() {
+        super.onResume(); visibleNow = true; refresh()
+        // primeira vez com a leitura desligada: abre o guia sozinho
+        if (!ReaderService.isEnabled(this) && !prefs.getBoolean("guia_visto", false)) {
+            prefs.edit().putBoolean("guia_visto", true).apply(); openGuide()
+        }
+    }
+    private fun openGuide() = startActivity(Intent(this, GuideActivity::class.java))
     override fun onPause() { visibleNow = false; super.onPause() }
 
     // ---------------- cabeçalho ----------------
@@ -686,9 +693,10 @@ class MainActivity : Activity() {
             }
             card.addView(label("Ativar o PackRota", 16f, C.ink, true).apply { setPadding(0, 0, 0, dp(6)) })
             card.addView(setupRow("1", "Sobreposição de tela", "mostra a bolha sobre o app de entregas", overlayOk) {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                openGuide()
             })
-            card.addView(setupRow("2", "Leitura (acessibilidade)", "lê a lista e rola sozinho", readerOk) { explainDirect() })
+            card.addView(setupRow("2", "Leitura (acessibilidade)", "lê a lista e rola sozinho", readerOk) { openGuide() })
+            card.addView(link("Não sabe como? Ver o passo a passo animado") { openGuide() }.apply { setPadding(0, dp(6), 0, dp(8)) })
             col.addView(card, full)
         }
 
@@ -697,7 +705,7 @@ class MainActivity : Activity() {
             if (ready) gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
             else rounded(Color.parseColor("#C9CDE0"), 16), Color.WHITE) {
             if (ready) openDeliveryApp(askIfUnknown = true)
-            else Toast.makeText(this, "Ative a leitura primeiro (passo 2)", Toast.LENGTH_SHORT).show()
+            else openGuide()
         }.apply { if (ready) lift(6); minimumHeight = dp(60) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (overlayOk && readerOk) 0 else 12) })
         if (ready) {
