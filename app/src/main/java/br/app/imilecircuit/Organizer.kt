@@ -67,10 +67,21 @@ object Organizer {
         else if (w.length <= 3 && w.all { it.isUpperCase() }) w
         else w.take(1).uppercase() + w.drop(1).lowercase()
 
+    // cache: cada endereço é arrumado uma vez só (a lista inteira não é refeita a cada toque)
+    private val cache = HashMap<String, Norm>()
+    @Synchronized fun invalidate() { cache.clear() }
+
     fun normalize(ctx: Context, d: Delivery): Norm {
         val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
-        // correção feita à mão vale para sempre (memória)
         val fixed = Memory.correctionFor(ctx, original)
+        val ck = original + "\u0000" + (fixed ?: "") + "\u0000" + d.street + "|" + d.district + "|" + d.city + "|" + d.state
+        synchronized(this) { cache[ck] }?.let { return it }
+        val n = normalizeNow(ctx, d, original, fixed)
+        synchronized(this) { if (cache.size > 5000) cache.clear(); cache[ck] = n }
+        return n
+    }
+
+    private fun normalizeNow(ctx: Context, d: Delivery, original: String, fixed: String?): Norm {
         val raw = fixed ?: original
         val parts = raw.split(Regex("\\s*,\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
         val useParts = fixed != null
@@ -150,14 +161,21 @@ object Organizer {
         fun find(x: Int): Int { var r = x; while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }; return r }
         fun union(a: Int, b: Int) { val ra = find(a); val rb = find(b); if (ra != rb) parent[ra] = rb }
 
-        for (i in norms.indices) for (j in 0 until i) {
+        // só compara quem tem chance: mesmo número, ou os dois com condomínio (resultado igual, muito mais rápido)
+        for (bucket in norms.indices.filter { norms[it].number.isNotEmpty() }.groupBy { norms[it].number }.values) {
+            for (x in bucket.indices) for (y in 0 until x) {
+                val i = bucket[x]; val j = bucket[y]
+                if (find(i) == find(j)) continue
+                if (sameCity(norms[i], norms[j]) && sameStreet(norms[i], norms[j])) union(i, j)
+            }
+        }
+        val withCondo = norms.indices.filter { norms[it].condo.isNotEmpty() && norms[it].place !in separate }
+        for (x in withCondo.indices) for (y in 0 until x) {
+            val i = withCondo[x]; val j = withCondo[y]
             val a = norms[i]; val b = norms[j]
-            val sameNumber = a.number.isNotEmpty() && a.number == b.number
-            val sameCondo = a.condo.isNotEmpty() && b.condo.isNotEmpty() && a.place !in separate && b.place !in separate &&
-                Same.ratio(a.condo.replace(" ", ""), b.condo.replace(" ", "")) >= 0.85
-            if (!sameNumber && !sameCondo) continue
-            if (!sameCity(a, b) || !sameStreet(a, b)) continue
-            union(i, j)
+            if (find(i) == find(j)) continue
+            if (Same.ratio(a.condo.replace(" ", ""), b.condo.replace(" ", "")) < 0.85) continue
+            if (sameCity(a, b) && sameStreet(a, b)) union(i, j)
         }
         // junções feitas à mão
         if (merges.isNotEmpty()) {
@@ -223,7 +241,14 @@ object Organizer {
         val rejected = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).getStringSet("nao_juntar", emptySet())!!
         val out = mutableListOf<Pair<Suggestion, Double>>()
         val keyed = stops.map { st -> st to st.clients.first().second }
-        for (i in keyed.indices) for (j in 0 until i) {
+        // só pares com chance: mesmo número (regra 1) ou rua começando igual (regra 2)
+        val pairs = HashSet<Long>()
+        fun addBuckets(groups: Collection<List<Int>>) { for (g in groups) for (x in g.indices) for (y in 0 until x) {
+            val i = maxOf(g[x], g[y]); val j = minOf(g[x], g[y]); pairs += i.toLong() * 100000 + j } }
+        addBuckets(keyed.indices.filter { keyed[it].first.number.isNotEmpty() }.groupBy { keyed[it].first.number }.values)
+        addBuckets(keyed.indices.groupBy { keyed[it].second.skey.replace(" ", "").take(3) }.filterKeys { it.length == 3 }.values)
+        for (pk in pairs.sorted()) {
+            val i = (pk / 100000).toInt(); val j = (pk % 100000).toInt()
             val (sa, na) = keyed[i]; val (sb, nb) = keyed[j]
             if (pairKey(sa, sb) in rejected) continue
             if (!sameCity(na, nb)) continue

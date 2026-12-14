@@ -17,6 +17,7 @@ object Memory {
     private val corrections = HashMap<String, String>()    // endereço original normalizado -> endereço corrigido
     private var dirty = false
 
+    @Synchronized
     private fun load(ctx: Context) {
         if (loaded) return
         loaded = true
@@ -28,6 +29,7 @@ object Memory {
         }
     }
 
+    @Synchronized
     fun save(ctx: Context) {
         if (!dirty) return
         dirty = false
@@ -42,6 +44,7 @@ object Memory {
     // ---------------- ruas
 
     /** Devolve o nome conhecido da rua (corrige digitação e tipo faltando) ou null se não conhece. */
+    @Synchronized
     fun knownStreet(ctx: Context, skey: String): String? {
         load(ctx)
         val k = skey.replace(" ", "")
@@ -58,6 +61,7 @@ object Memory {
     }
 
     /** Aprende o nome de uma rua (só nomes completos, com tipo: Rua, Avenida, Estrada...). */
+    @Synchronized
     fun learnStreet(ctx: Context, skey: String, pretty: String) {
         load(ctx)
         val k = skey.replace(" ", "")
@@ -67,25 +71,29 @@ object Memory {
 
     // ---------------- correções
 
+    @Synchronized
     fun correctionFor(ctx: Context, raw: String): String? { load(ctx); return corrections[norm(raw)] }
 
+    @Synchronized
     fun correct(ctx: Context, raw: String, fixed: String) {
-        load(ctx); corrections[norm(raw)] = fixed; dirty = true; save(ctx)
+        load(ctx); corrections[norm(raw)] = fixed; dirty = true; save(ctx); Organizer.invalidate()
     }
 
     // ---------------- painel
 
     data class Stats(val streets: Int, val corrections: Int, val merges: Int)
 
+    @Synchronized
     fun stats(ctx: Context): Stats {
         load(ctx)
         val merges = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).getStringSet("juntar", emptySet())!!.size
         return Stats(streets.size, corrections.size, merges)
     }
 
+    @Synchronized
     fun clear(ctx: Context) {
         load(ctx)
-        streets.clear(); corrections.clear(); dirty = false
+        streets.clear(); corrections.clear(); dirty = false; Organizer.invalidate()
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).edit().clear().apply()
     }

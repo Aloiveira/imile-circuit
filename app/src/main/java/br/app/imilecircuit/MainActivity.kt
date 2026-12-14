@@ -111,7 +111,7 @@ class MainActivity : Activity() {
             tx.setTextColor(if (on) C.primary else C.mute)
             (ic.parent as View).background = touchable(rounded(if (on) C.soft else Color.TRANSPARENT, 16), Color.argb(30, 47, 75, 255))
         }
-        if (visibleNow) refresh()
+        if (visibleNow) render()
     }
 
     private fun section(title: String, sub: String? = null): View = LinearLayout(this).apply {
@@ -227,7 +227,7 @@ class MainActivity : Activity() {
         when (currentTab) {
             1 -> {
                 val rev = stops.count { it.review != null }
-                val sug = runCatching { Organizer.suggestions(this, stops).size }.getOrDefault(0)
+                val sug = sugs.size
                 big(if (stops.isEmpty()) "Nenhuma parada ainda" else if (rev + sug == 0) "Tudo pronto para o Circuit ✓" else "${rev + sug} para conferir",
                     if (stops.isEmpty()) "Leia a lista na guia Coleta" else "${stops.size} paradas · $rev com ⚠ · $sug possíveis junções")
             }
@@ -272,7 +272,7 @@ class MainActivity : Activity() {
     /** Bloco "Mesma parada?": pares parecidos para você confirmar. */
     private fun renderSuggestions() {
         suggestBox.removeAllViews()
-        val list = Organizer.suggestions(this, stops)
+        val list = sugs
         if (list.isEmpty()) return
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = rounded(C.orangeSoft, 20, Color.parseColor("#FFD9B8"), 1)
@@ -316,8 +316,8 @@ class MainActivity : Activity() {
         head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, gradient(C.orange, C.orangeDeep, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { export() }.apply { lift(3) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
-        chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; refresh() } }
-        chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; refresh() } }
+        chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; render() } }
+        chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; render() } }
         chips.addView(chipAll); chips.addView(chipReview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         head.addView(chips)
         suggestBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -922,9 +922,37 @@ class MainActivity : Activity() {
         }, searchable = true)
     }
 
+    // ---- cálculo em segundo plano: a tela nunca congela; toques seguidos viram um cálculo só
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private var sugs: List<Organizer.Suggestion> = emptyList()
+    @Volatile private var pending = false
+    @Volatile private var running = false
+
     private fun refresh() {
-        items = Store.all(this)
-        stops = Organizer.stops(this, items)
+        pending = true
+        if (running) return
+        running = true
+        worker.execute(::compute)
+    }
+
+    private fun compute() {
+        while (pending) {
+            pending = false
+            val r = runCatching {
+                val list = Store.all(this)
+                val st = Organizer.stops(this, list)
+                Triple(list, st, Organizer.suggestions(this, st))
+            }.getOrNull()
+            if (r != null && !pending) ui.post { if (!isFinishing && !isDestroyed) { items = r.first; stops = r.second; sugs = r.third; render() } }
+        }
+        running = false
+        if (pending) refresh()
+    }
+
+    override fun onDestroy() { worker.shutdownNow(); super.onDestroy() }
+
+    private fun render() {
         stopNo.clear(); stops.forEachIndexed { i, st -> stopNo[st] = i + 1 }
         val review = stops.count { it.review != null }
         shown = if (onlyReview) stops.filter { it.review != null } else stops
@@ -1093,11 +1121,10 @@ class MainActivity : Activity() {
 
     // ---------------- Excel ----------------
     private fun export() {
-        val all = Store.all(this)
-        if (all.isEmpty()) { Toast.makeText(this, "Nenhuma entrega capturada ainda", Toast.LENGTH_SHORT).show(); return }
+        if (items.isEmpty()) { Toast.makeText(this, "Nenhuma entrega capturada ainda", Toast.LENGTH_SHORT).show(); return }
         val name = "circuit-paradas-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".xlsx"
         val mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        val rows = Xlsx.rows(Organizer.stops(this, all))
+        val rows = Xlsx.rows(stops)
         try {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
