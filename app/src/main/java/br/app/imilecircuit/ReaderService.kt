@@ -47,6 +47,9 @@ class ReaderService : AccessibilityService() {
 
     companion object {
         @Volatile var running = false
+        @Volatile var instance: ReaderService? = null
+        /** Chamado ao abrir o app de entregas pelo PackRota: procura a janela por alguns segundos e mostra a bolha. */
+        fun wakeUp() { instance?.let { s -> s.main.post { s.wake(0) } } }
         @Volatile var lastDump = ""
 
         fun isEnabled(ctx: Context): Boolean {
@@ -72,14 +75,20 @@ class ReaderService : AccessibilityService() {
     }
     private data class Word(val text: String, val r: Rect)
 
-    private val main = Handler(Looper.getMainLooper())
+    /** Handler que nunca derruba o serviço: um erro numa tarefa não pode desligar a leitura nem a bolha. */
+    private class SafeHandler(l: Looper) : Handler(l) {
+        override fun dispatchMessage(msg: android.os.Message) {
+            try { super.dispatchMessage(msg) } catch (t: Throwable) { lastDump = "erro: $t\n" + lastDump.take(4000) }
+        }
+    }
+    private val main: Handler = SafeHandler(Looper.getMainLooper())
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private var deliveryPkg: String? = null
 
     // estado da leitura
     // todo o trabalho pesado roda numa linha separada: a bolha nunca trava
     private val workerThread = android.os.HandlerThread("packrota-leitor").apply { start() }
-    private val worker = Handler(workerThread.looper)
+    private val worker: Handler = SafeHandler(workerThread.looper)
     @Volatile private var busy = false
     @Volatile private var scanning = false
     private var steps = 0
@@ -101,12 +110,19 @@ class ReaderService : AccessibilityService() {
 
     // bolha
     private var overlay: View? = null
+    private var overlayAt = 0L
     private var bubble: BubbleView? = null
     private var feedback: TextView? = null
     private val hideFeedback = Runnable { feedback?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction { feedback?.visibility = View.GONE }?.start() }
 
+    private fun wake(i: Int) {
+        if (!running || scanning) return
+        runCatching { checkVisibility() }
+        if (overlay == null && i < 16) main.postDelayed({ wake(i + 1) }, 250)
+    }
+
     override fun onServiceConnected() {
-        running = true
+        running = true; instance = this
         deliveryPkg = prefsPkg()
         main.postDelayed(watchdog, 700)
         if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null) showOverlay()
@@ -141,7 +157,9 @@ class ReaderService : AccessibilityService() {
      * Olha a janela de APLICATIVO ativa (ignora a própria bolha, notificações, teclado e barra do sistema).
      */
     private fun checkVisibility() {
-        val target = deliveryPkg ?: prefsPkg()?.also { deliveryPkg = it } ?: return
+        val target = prefsPkg()?.also { deliveryPkg = it } ?: deliveryPkg ?: return
+        // a bolha pode ter sido tirada pelo sistema: recria
+        if (overlay != null && overlay?.isAttachedToWindow == false && SystemClock.uptimeMillis() - overlayAt > 2000) { overlay = null; bubble = null; feedback = null; countView = null }
         val active = activeAppPackage() ?: return
         when {
             active == target -> if (overlay == null) showOverlay()
@@ -156,14 +174,14 @@ class ReaderService : AccessibilityService() {
             windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
                 ?: windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused }
         }.getOrNull()
-        return app?.root?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
+        return runCatching { app?.root?.packageName?.toString() }.getOrNull() ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
     }
 
     /** Vigia leve: confere a tela a cada 0,7 s. Garante a bolha toda vez que você volta ao app de entregas. */
     private val watchdog = object : Runnable {
         override fun run() {
             if (!running) return
-            if (!scanning) checkVisibility()
+            if (!scanning) runCatching { checkVisibility() }     // nunca para de vigiar, mesmo com erro
             main.postDelayed(this, 700)
         }
     }
@@ -171,7 +189,7 @@ class ReaderService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        running = false
+        running = false; if (instance === this) instance = null
         scanning = false
         main.removeCallbacksAndMessages(null)
         worker.removeCallbacksAndMessages(null)
@@ -760,7 +778,7 @@ class ReaderService : AccessibilityService() {
             if (runCatching { wm.addView(root, params) }.isSuccess) { added = true; break }
         }
         if (!added) return
-        overlay = root; bubble = bub; feedback = fb; countView = cnt
+        overlay = root; bubble = bub; feedback = fb; countView = cnt; overlayAt = SystemClock.uptimeMillis()
         root.alpha = 0f; root.scaleX = 0.85f; root.scaleY = 0.85f
         root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
         root.post { snapToEdge(wm, root, params) }
