@@ -86,6 +86,8 @@ class ReaderService : AccessibilityService() {
     private var sameCount = 0
     private var lastSig = ""
     private var scanNew = 0
+    private var attempt = 1          // 1ª leitura; 2ª e 3ª são releituras automáticas (mais devagar)
+    private var passNew = 0
     private var actionScrollWorks = false
     @Volatile private var total: Int? = null
     @Volatile private var lastScrollAt = 0L
@@ -447,6 +449,7 @@ class ReaderService : AccessibilityService() {
     private fun startScan() {
         if (scanning) { stopScan("Leitura parada"); return }
         scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0; actionScrollWorks = false
+        attempt = 1; passNew = 0
         synchronized(this) { recent.clear() }
         bubble?.auto = true
         say("Indo para o topo…")
@@ -502,9 +505,12 @@ class ReaderService : AccessibilityService() {
         newPage()
         capture { n ->
             if (!scanning) return@capture
-            scanNew += n
+            scanNew += n; passNew += n
             val pac = Store.packages(this)
-            ui { say(total?.let { "Lendo… $pac de $it pacotes" } ?: "Lendo… $pac pacotes") }
+            val tot = total
+            if (tot != null && pac >= tot) { finish(); return@capture }     // bateu o total: para na hora
+            val tent = if (attempt > 1) " (${attempt}ª tentativa)" else ""
+            ui { say(tot?.let { "Lendo… $pac de $it pacotes$tent" } ?: "Lendo… $pac pacotes") }
             steps++
             val sig = lastPageSig
             if (sig == lastSig) sameCount++ else sameCount = 0
@@ -535,7 +541,23 @@ class ReaderService : AccessibilityService() {
 
     private fun finish() {
         val pac = Store.packages(this)
-        stopScan(total?.let { "Pronto! $pac de $it pacotes" } ?: "Pronto! $scanNew entregas novas")
+        val tot = total
+        // faltou pacote: relê do topo (só entra o que é novo), até 3 tentativas; para se uma tentativa não achar nada
+        if (tot != null && pac < tot && attempt < 3 && (attempt == 1 || passNew > 0)) {
+            attempt++; passNew = 0
+            steps = 0; sameCount = 0; lastSig = ""
+            synchronized(this) { recent.clear() }
+            ui { say("Faltam ${tot - pac} — relendo (${attempt}ª tentativa)") }
+            worker.postDelayed({ goTop() }, 400)
+            return
+        }
+        val msg = when {
+            tot == null -> "Pronto! $scanNew entregas novas"
+            pac == tot -> "Pronto! $pac de $tot pacotes ✓"
+            pac > tot -> "Leu $pac de $tot — pode ter duplicada, confira em Paradas"
+            else -> "Faltaram ${tot - pac} pacotes depois de $attempt tentativas — confira"
+        }
+        stopScan(msg)
         ui { bubble?.flash() }
     }
 
@@ -546,7 +568,8 @@ class ReaderService : AccessibilityService() {
         check = Runnable {
             if (!scanning) return@Runnable
             val now = SystemClock.uptimeMillis()
-            if ((now - lastScrollAt > 90 && now - start > 70) || now - start > 600) then()
+            val slow = if (attempt > 1) 2 else 1     // releitura: espera o app carregar os cartões
+            if ((now - lastScrollAt > 90 * slow && now - start > 70 * slow) || now - start > 600 * slow) then()
             else worker.postDelayed(check, 30)
         }
         worker.postDelayed(check, 40)
@@ -772,6 +795,6 @@ class ReaderService : AccessibilityService() {
         main.removeCallbacks(hideFeedback)
         fb.text = msg
         if (fb.visibility != View.VISIBLE) { fb.alpha = 0f; fb.visibility = View.VISIBLE; fb.animate().alpha(1f).setDuration(150).start() }
-        main.postDelayed(hideFeedback, if (scanning) 5000 else 2200)
+        main.postDelayed(hideFeedback, if (scanning) 5000 else 4500)
     }
 }
