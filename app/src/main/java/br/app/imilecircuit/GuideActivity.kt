@@ -81,7 +81,7 @@ class GuideActivity : Activity() {
         val scroll = android.widget.ScrollView(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(20)) }
         phone = PhoneView(this)
-        col.addView(phone, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(330)))
+        col.addView(phone, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(400)))
         title = label("", 21f, C.ink, true).apply { setPadding(0, dp(18), 0, dp(6)) }
         body = label("", 15f, C.mute).apply { setLineSpacing(0f, 1.25f) }
         col.addView(title); col.addView(body)
@@ -206,6 +206,7 @@ class GuideActivity : Activity() {
         private var warn = false
         private var section = "Apps baixados"
         private var t = 0f
+        private var fs = 1f
         private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 3600; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
             addUpdateListener { t = it.animatedValue as Float; invalidate() }
@@ -222,7 +223,7 @@ class GuideActivity : Activity() {
         fun stop() = anim.cancel()
 
         private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) {
-            p.style = Paint.Style.FILL; p.color = color; p.textSize = dp(size); p.textAlign = align
+            p.style = Paint.Style.FILL; p.color = color; p.textSize = dp(size) * fs; p.textAlign = align
             p.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             c.drawText(s, x, y, p)
         }
@@ -232,12 +233,22 @@ class GuideActivity : Activity() {
 
         override fun onDraw(c: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
-            val pw = minOf(w * 0.72f, dp(250f)); val left = (w - pw) / 2
-            val phone = RectF(left, dp(4f), left + pw, h - dp(4f))
-            rr(c, phone, 30f, Color.parseColor("#1D2233"))
-            val scr = RectF(phone.left + dp(8f), phone.top + dp(10f), phone.right - dp(8f), phone.bottom - dp(10f))
-            rr(c, scr, 22f, Color.WHITE)
+            // proporção de celular (≈ 9:19,5), não de tablet
+            val ph = h - dp(8f); val pw = minOf(ph / 2.05f, w * 0.8f); val left = (w - pw) / 2
+            val phone = RectF(left, dp(4f), left + pw, dp(4f) + ph)
+            // botões laterais
+            rr(c, RectF(phone.right - dp(1f), phone.top + ph * 0.18f, phone.right + dp(3f), phone.top + ph * 0.27f), 2f, Color.parseColor("#2A3045"))
+            rr(c, RectF(phone.right - dp(1f), phone.top + ph * 0.31f, phone.right + dp(3f), phone.top + ph * 0.36f), 2f, Color.parseColor("#2A3045"))
+            rr(c, phone, 28f, Color.parseColor("#1D2233"))
+            val scr = RectF(phone.left + dp(6f), phone.top + dp(6f), phone.right - dp(6f), phone.bottom - dp(6f))
+            rr(c, scr, 23f, Color.WHITE)
             c.save(); c.clipRect(scr)
+            fs = scr.width() / dp(230f)
+            // barra de status + câmera
+            text(c, "9:41", scr.left + dp(16f), scr.top + dp(15f), 8f, Color.parseColor("#2B2F3A"), true)
+            p.color = Color.parseColor("#1D2233"); c.drawCircle(scr.centerX(), scr.top + dp(11f), dp(4.5f), p)
+            rr(c, RectF(scr.right - dp(30f), scr.top + dp(8f), scr.right - dp(16f), scr.top + dp(14f)), 2f, Color.parseColor("#2B2F3A"))
+            c.translate(0f, dp(10f))
             val x0 = scr.left + dp(14f); val rowH = dp(42f)
 
             fun header(s: String, menu: Boolean = false) {
@@ -266,7 +277,7 @@ class GuideActivity : Activity() {
                 rr(c, r, 16f, Color.argb((255 * alpha).toInt(), 255, 255, 255))
                 text(c, titleS, r.left + dp(14f), r.top + dp(26f), 13f, Color.parseColor("#2B2F3A"), true)
                 text(c, msg, r.left + dp(14f), r.top + dp(48f), 10.5f, Color.parseColor("#7A8094"))
-                val b = RectF(r.right - dp(90f), r.bottom - dp(40f), r.right - dp(12f), r.bottom - dp(12f))
+                val b = RectF(r.right - dp(76f), r.bottom - dp(38f), r.right - dp(12f), r.bottom - dp(12f))
                 rr(c, b, 99f, Color.parseColor("#2F4BFF"))
                 text(c, btn, b.centerX(), b.centerY() + dp(4f), 11.5f, Color.WHITE, true, Paint.Align.CENTER)
                 return b
@@ -301,7 +312,7 @@ class GuideActivity : Activity() {
                     a = RectF(scr.right - dp(30f), scr.top + dp(14f), scr.right - dp(4f), scr.top + dp(44f))
                     val m = seg(0.36f, 0.42f)
                     if (m > 0f) {
-                        val r = RectF(scr.right - dp(190f), scr.top + dp(40f), scr.right - dp(8f), scr.top + dp(122f))
+                        val r = RectF(scr.left + dp(10f), scr.top + dp(40f), scr.right - dp(8f), scr.top + dp(122f))
                         rr(c, r, 12f, Color.argb((255 * m).toInt(), 255, 255, 255))
                         p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = Color.argb((60 * m).toInt(), 0, 0, 0)
                         c.drawRoundRect(r, dp(12f), dp(12f), p)
@@ -336,6 +347,8 @@ class GuideActivity : Activity() {
                 }
             }
             c.restore()
+            rr(c, RectF(scr.centerX() - dp(30f), scr.bottom - dp(9f), scr.centerX() + dp(30f), scr.bottom - dp(5f)), 99f, Color.parseColor("#2B2F3A"))
+            c.save(); c.translate(0f, dp(10f))
 
             // dedo: entra, toca no alvo 1, depois no alvo 2 (se tiver)
             if (scene in 1..4) {
@@ -352,12 +365,15 @@ class GuideActivity : Activity() {
                 listOf(tap1 to ta, tap2 to tb).forEach { (k, pt) ->
                     if (k in 0.01f..0.99f) { p.style = Paint.Style.STROKE; p.strokeWidth = dp(3f); p.color = Color.argb((200 * (1 - k)).toInt(), 47, 75, 255); c.drawCircle(pt[0], pt[1], dp(10f + 22f * k), p) }
                 }
+                val press = maxOf(if (tap1 in 0.01f..0.99f) 1f else 0f, if (tap2 in 0.01f..0.99f) 1f else 0f)
+                val rad = dp(12f) * (1f - 0.15f * press)
                 p.style = Paint.Style.FILL
-                p.color = Color.argb(70, 0, 0, 0); c.drawCircle(fx + dp(2f), fy + dp(3f), dp(13f), p)
-                p.color = Color.parseColor("#FFD2B0"); c.drawCircle(fx, fy, dp(13f), p)
-                p.style = Paint.Style.STROKE; p.strokeWidth = dp(2f); p.color = Color.parseColor("#C98A5E"); c.drawCircle(fx, fy, dp(13f), p)
+                p.color = Color.argb(45, 0, 0, 0); c.drawCircle(fx, fy + dp(2f), rad + dp(2f), p)
+                p.color = Color.argb(150, 43, 47, 58); c.drawCircle(fx, fy, rad, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = dp(2.5f); p.color = Color.WHITE; c.drawCircle(fx, fy, rad, p)
                 p.style = Paint.Style.FILL
             }
+            c.restore()
         }
 
         private fun lerp(a: FloatArray, b: FloatArray, k: Float) = Pair(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k)
