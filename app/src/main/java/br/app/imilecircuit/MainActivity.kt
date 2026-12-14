@@ -745,19 +745,19 @@ class MainActivity : Activity() {
         metricValues = all.mapValues { it.value.first }
         val shown = METRICS.filter { it in chosen }.map { all.getValue(it) }
         fun tile(n: String, cap: String, color: Int) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18, Color.parseColor("#EDEFF5"), 1); lift(1); setPadding(dp(14), dp(12), dp(14), dp(12))
+            orientation = LinearLayout.VERTICAL; background = softCard(18, 6); setPadding(dp(20), dp(18), dp(20), dp(18))
             addView(label(n, 24f, color, true)); addView(label(cap, 12f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
         }
         if (shown.isEmpty()) resumoBody.addView(label("Nada escolhido. Toque em “Escolher” para ver os números do dia.", 13f, C.mute).apply { setPadding(dp(4), 0, dp(4), dp(10)) })
         shown.chunked(2).forEach { pair ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(10)) }
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(2)) }
             pair.forEachIndexed { k, (n, cap, col) ->
                 val t = tile(n, cap, col)
                 if (cap == "bairros") {
                     t.addView(label("Toque para juntar iguais", 11f, C.primary, true).apply { setPadding(0, dp(4), 0, 0) })
                     t.isClickable = true; t.setOnClickListener { districtsSheet() }
                 }
-                r.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (k == 0) marginEnd = dp(10) })
+                r.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (k == 0) marginEnd = dp(2) })
             }
             if (pair.size == 1) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(10) })
             resumoBody.addView(r)
@@ -1007,15 +1007,15 @@ class MainActivity : Activity() {
             val ganho = pac * price()
             fun tile(ic: Int, value: String, cap: String, col: Int, tab: Int, last: Boolean) {
                 row.addView(LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL; background = touchable(rounded(Color.WHITE, 18, Color.parseColor("#EDEFF5"), 1), Color.argb(30, 47, 75, 255))
-                    lift(1); setPadding(dp(12), dp(12), dp(12), dp(12)); isClickable = true; setOnClickListener { selectTab(tab) }
+                    orientation = LinearLayout.VERTICAL; background = softCard(18, 6, touchable(rounded(Color.WHITE, 18), Color.argb(30, 47, 75, 255)))
+                    setPadding(dp(18), dp(18), dp(18), dp(18)); isClickable = true; setOnClickListener { selectTab(tab) }
                     addView(FrameLayout(this@MainActivity).apply {
                         background = rounded(Color.argb(28, Color.red(col), Color.green(col), Color.blue(col)), 12)
                         addView(icon(ic, col, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
                     }, LinearLayout.LayoutParams(dp(32), dp(32)))
                     addView(label(value, 17f, C.ink, true).apply { setPadding(0, dp(10), 0, 0); maxLines = 1 })
                     addView(label(cap, 11.5f, C.mute).apply { setPadding(0, dp(2), 0, 0); maxLines = 2 })
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (!last) marginEnd = dp(10) })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (!last) marginEnd = dp(0) })
             }
             tile(R.drawable.ic_list, if (rev == 0) "✓" else "$rev", if (rev == 0) "paradas prontas" else "para revisar", C.primary, 1, false)
             tile(R.drawable.ic_barcode, "$done/$pac", "bipados", C.ok, 2, false)
@@ -1037,8 +1037,8 @@ class MainActivity : Activity() {
         // passo a passo de ativação
         if (!overlayOk || !readerOk) {
             val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18); lift(1)
-                setPadding(dp(16), dp(14), dp(16), dp(8))
+                orientation = LinearLayout.VERTICAL; background = softCard(18, 6)
+                setPadding(dp(22), dp(20), dp(22), dp(14))
             }
             card.addView(label("Ativar o PackRota", 16f, C.ink, true).apply { setPadding(0, 0, 0, dp(6)) })
             card.addView(setupRow("1", "Sobreposição de tela", "mostra a bolha sobre o app de entregas", overlayOk) {
@@ -1135,8 +1135,8 @@ class MainActivity : Activity() {
     private fun buildEmpty(): View {
         val wrap = FrameLayout(this)
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(22), dp(20), dp(20))
-            background = rounded(Color.WHITE, 20); lift(1)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(27), dp(29), dp(27), dp(27))
+            background = softCard(20, 7)
         }
         card.addView(FrameLayout(this).apply {
             background = rounded(C.soft, 99)
