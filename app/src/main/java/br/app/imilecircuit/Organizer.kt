@@ -90,10 +90,7 @@ object Organizer {
         val district = (if (useParts) "" else d.district).ifBlank { if (parts.size >= 4) parts[parts.size - 3] else "" }
         val first = if (parts.size >= 4) parts.dropLast(3).joinToString(" ") else parts.take(maxOf(1, parts.size - 2)).joinToString(" ")
 
-        var toks = first.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
-        // "1900, Estrada Pirajussara…": número antes da rua é o número da casa
-        var lead = ""
-        if (toks.size >= 3 && NUM.matches(toks[0]) && plain(toks[1]).trim('.') in TYPES) { lead = toks[0].trimStart('0').ifEmpty { "0" }; toks = toks.drop(1) }
+        val toks = first.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
         val street = mutableListOf<String>()
         var i = 0
         while (i < toks.size) {
@@ -104,23 +101,13 @@ object Organizer {
             if (tl in COMP && street.isNotEmpty()) break
             street += t; i++
         }
-        var number = lead
+        var number = ""
         val comp = mutableListOf<String>()
-        // com número antes da rua, o que vem depois do nome pode ser condomínio ("…Valo Velho Azulão 13"):
-        // corta no maior pedaço que já é uma rua conhecida
-        if (lead.isNotEmpty() && street.size > 2) {
-            for (k in street.size - 1 downTo 2) {
-                if (Memory.knownStreet(ctx, streetKey(street.take(k).joinToString(" "))) != null) {
-                    comp += street.drop(k); while (street.size > k) street.removeAt(street.size - 1); break
-                }
-            }
-        }
         var afterKeyword = false
         for (t in toks.drop(i)) {
             val tl = plain(t).trim('.', ':')
             when {
                 tl in COMP -> { comp += t; afterKeyword = true }
-                NUM.matches(t) && comp.isEmpty() && number.isNotEmpty() && t.trimStart('0') == number -> {}   // "1666 1666": número repetido
                 NUM.matches(t) -> {
                     // número logo depois de "casa/bl/ap/quadra..." é complemento; o primeiro número "solto" é a casa
                     if (!afterKeyword && number.isEmpty()) number = t.trimStart('0').ifEmpty { "0" } else comp += t
