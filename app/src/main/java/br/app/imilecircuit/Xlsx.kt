@@ -19,7 +19,7 @@ object Xlsx {
      */
     fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.map { s ->
         val names = s.clients.map { it.first.name }.filter { it.isNotBlank() }.distinct()
-        // notas: só quem recebe e o apartamento/bloco (a quantidade vai na coluna Package Count, que o Circuit entende)
+        // notas: começa com a quantidade (o app do Circuit não lê a quantidade da planilha), depois quem recebe e o apto/bloco
         val detail = s.clients.joinToString(" | ") { (d, n) ->
             listOf(d.name.ifBlank { "?" }, n.comp).filter { it.isNotBlank() }.joinToString(" - ") +
                 (if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "")
@@ -30,7 +30,7 @@ object Xlsx {
             s.city, s.state, "", "Brasil",
             names.joinToString(" / ").take(250),
             s.packages.toString(),
-            detail.take(1000)
+            ("📦 ${s.packages} ${if (s.packages == 1) "pacote" else "pacotes"} · $detail").take(1000)
         )
     }
 

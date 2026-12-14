@@ -10,8 +10,8 @@ android {
         applicationId = "br.app.imilecircuit"
         minSdk = 30
         targetSdk = 34
-        versionCode = 27
-        versionName = "6.0"
+        versionCode = 28
+        versionName = "6.1"
     }
     // Assinatura FIXA: todas as versões saem com a mesma chave, então instalam por cima da anterior.
     // A chave é criada pelo GitHub com a senha do segredo PR_KS_PASS e fica criptografada em signing/.
