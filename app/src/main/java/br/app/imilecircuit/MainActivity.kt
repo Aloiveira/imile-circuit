@@ -556,6 +556,17 @@ class MainActivity : Activity() {
                 .setMessage("O app esquece ruas aprendidas, correções e junções feitas à mão.")
                 .setPositiveButton("Apagar") { _, _ -> Memory.clear(this); refresh() }.setNegativeButton("Cancelar", null).show()
         })
+        mc.addView(label("Backup com senha: guarda ruas, correções, junções e histórico de ganhos. Use para trocar de celular ou reinstalar.", 12.5f, C.mute).apply { setPadding(0, dp(12), 0, dp(6)) })
+        val bk = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bk.addView(label("Salvar backup", 14f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(11), 0, dp(11)); background = rounded(C.primary, 14); setOnClickListener { askPassword(true) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        bk.addView(label("Restaurar", 14f, C.primary, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(11), 0, dp(11)); background = rounded(C.soft, 14); setOnClickListener {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_RESTORE)
+            }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        mc.addView(bk)
         memoriaBody.addView(mc)
 
         // histórico (guarda até ~1 ano; um valor por pacote só)
@@ -669,6 +680,67 @@ class MainActivity : Activity() {
                 .setNegativeButton("Cancelar", null).show()
         }.apply { setTextColor(C.danger) })
         historyBody.addView(cal)
+    }
+
+    // ---------------- backup com senha ----------------
+    private val REQ_SAVE = 41
+    private val REQ_RESTORE = 42
+    private var backupPass: CharArray? = null
+
+    /** save=true: pede a senha duas vezes e escolhe onde salvar; save=false: pede a senha do arquivo escolhido. */
+    private fun askPassword(save: Boolean, uri: android.net.Uri? = null) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        fun field(h: String) = android.widget.EditText(this).apply {
+            hint = h; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }.also { box.addView(it) }
+        val p1 = field("Senha (mínimo 6 caracteres)")
+        val p2 = if (save) field("Repita a senha") else null
+        AlertDialog.Builder(this).setTitle(if (save) "Senha do backup" else "Senha do backup")
+            .setMessage(if (save) "Guarde essa senha: sem ela o backup não abre em lugar nenhum." else "Digite a senha usada quando o backup foi salvo.")
+            .setView(box)
+            .setPositiveButton(if (save) "Continuar" else "Restaurar") { _, _ ->
+                val a = p1.text.toString()
+                when {
+                    a.length < 6 -> Toast.makeText(this, "A senha precisa ter pelo menos 6 caracteres", Toast.LENGTH_LONG).show()
+                    save && a != p2!!.text.toString() -> Toast.makeText(this, "As senhas não são iguais", Toast.LENGTH_LONG).show()
+                    save -> {
+                        backupPass = a.toCharArray()
+                        val name = "packrota-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".packrota"
+                        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
+                    }
+                    else -> runBackup(false, uri!!, a.toCharArray())
+                }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun runBackup(save: Boolean, uri: android.net.Uri, pass: CharArray) {
+        Toast.makeText(this, if (save) "Salvando backup…" else "Restaurando…", Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val msg = try {
+                if (save) {
+                    val text = Backup.export(this, pass)
+                    contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    "Backup salvo ✓"
+                } else {
+                    val text = contentResolver.openInputStream(uri)!!.use { String(it.readBytes(), Charsets.UTF_8) }
+                    Backup.import(this, text, pass)
+                    "Backup restaurado ✓"
+                }
+            } catch (e: Backup.WrongPassword) { "Senha errada" }
+            catch (e: Exception) { "Não deu certo: " + (e.message ?: "arquivo inválido") }
+            finally { java.util.Arrays.fill(pass, ' ') }
+            ui.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); refresh() }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        when (requestCode) {
+            REQ_SAVE -> { val p = backupPass; backupPass = null; if (resultCode == RESULT_OK && uri != null && p != null) runBackup(true, uri, p) }
+            REQ_RESTORE -> if (resultCode == RESULT_OK && uri != null) askPassword(false, uri)
+        }
     }
 
     private fun renderMainButton() {

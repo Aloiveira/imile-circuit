@@ -91,6 +91,9 @@ object Memory {
     }
 
     @Synchronized
+    fun reload() { loaded = false; streets.clear(); corrections.clear(); dirty = false }
+
+    @Synchronized
     fun clear(ctx: Context) {
         load(ctx)
         streets.clear(); corrections.clear(); dirty = false; Organizer.invalidate()
