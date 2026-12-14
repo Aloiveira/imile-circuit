@@ -85,6 +85,14 @@ object Memory {
 
     data class Stats(val streets: Int, val corrections: Int, val merges: Int)
 
+    /** Para o usuário conferir: nomes de ruas aprendidas. */
+    @Synchronized
+    fun streetList(ctx: Context): List<String> { load(ctx); return streets.values.distinct().sortedBy { norm(it) } }
+
+    /** Para o usuário conferir: (endereço lido -> endereço corrigido). */
+    @Synchronized
+    fun correctionList(ctx: Context): List<Pair<String, String>> { load(ctx); return corrections.map { it.key to it.value }.sortedBy { it.second } }
+
     @Synchronized
     fun stats(ctx: Context): Stats {
         load(ctx)

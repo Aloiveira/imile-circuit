@@ -140,7 +140,7 @@ class MainActivity : Activity() {
         // primeira vez com a leitura desligada: abre o guia sozinho
         if (!ReaderService.isEnabled(this) && !prefs.getBoolean("guia_visto", false)) {
             prefs.edit().putBoolean("guia_visto", true).apply(); openGuide()
-        }
+        } else askDailyPrice()
     }
     private fun openGuide() = startActivity(Intent(this, GuideActivity::class.java))
     override fun onPause() { visibleNow = false; super.onPause() }
@@ -148,6 +148,7 @@ class MainActivity : Activity() {
     // ---------------- cabeçalho ----------------
     private lateinit var headerSub: TextView
     private lateinit var statusChip: View
+    private lateinit var gearBtn: View
     private lateinit var statsRow: View
     private lateinit var infoBox: LinearLayout
 
@@ -178,11 +179,12 @@ class MainActivity : Activity() {
         headerSub = label("Do app de entregas direto para a sua rota", 13f, Color.argb(200, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) }
         titles.addView(headerSub)
         top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_settings); setPadding(dp(9), dp(9), dp(9), dp(9))
+        gearBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings); setPadding(dp(7), dp(7), dp(7), dp(7))
             background = touchable(rounded(Color.argb(38, 255, 255, 255), 99)); contentDescription = "Ajustes"
             setOnClickListener { openSettings() }
-        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        }
+        top.addView(gearBtn, LinearLayout.LayoutParams(dp(32), dp(32)))
         h.addView(top)
 
         // status da leitura (guia Coleta)
@@ -224,6 +226,7 @@ class MainActivity : Activity() {
         val showStats = currentTab == 0 || currentTab == 3
         statsRow.visibility = if (showStats) View.VISIBLE else View.GONE
         statusChip.visibility = if (currentTab == 0) View.VISIBLE else View.GONE
+        gearBtn.visibility = if (currentTab == 3) View.VISIBLE else View.GONE
         infoBox.visibility = if (showStats) View.GONE else View.VISIBLE
         headerSub.text = when (currentTab) {
             1 -> "Revise e gere a planilha do Circuit"
@@ -258,11 +261,23 @@ class MainActivity : Activity() {
     private fun buildColeta(): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         actionHolder = FrameLayout(this)
+        hallTop = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(hallTop)
         box.addView(actionHolder)
-        // "Ao iniciar, abre" fica nos Ajustes (engrenagem no topo); o texto continua sendo atualizado aqui
+        hallShortcuts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(hallShortcuts)
+        // "Ao iniciar, abre" fica nos Ajustes (engrenagem na guia Resumo); o texto continua sendo atualizado aqui
         appLine = label("", 13f, C.mute)
-        box.addView(section("Como usar"))
-        box.addView(buildEmpty(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        howHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isClickable = true
+            setOnClickListener { howOpen = !(howOpen ?: items.isEmpty()); renderHall() }
+        }
+        howHead.addView(section("Como usar"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        howArrow = label("▾", 18f, C.mute, true).apply { setPadding(dp(10), dp(18), dp(6), 0) }
+        howHead.addView(howArrow)
+        box.addView(howHead)
+        howCard = buildEmpty()
+        box.addView(howCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(Color.WHITE, 16, C.line), C.danger) { confirmClear() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
         box.addView(label("Apaga as entregas e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), dp(8)) })
@@ -408,7 +423,7 @@ class MainActivity : Activity() {
         resumoBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(resumoBody)
 
-        box.addView(section("Valor por pacote", "Informe uma vez quanto você recebe por pacote. Fica salvo."))
+        box.addView(section("Valor do pacote hoje", "O app pergunta todo dia: domingo e feriado podem pagar diferente."))
         val pc = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = gradient(C.orange, C.orangeDeep, radiusDp = 22); lift(4)
             setPadding(dp(18), dp(16), dp(18), dp(16))
@@ -416,7 +431,8 @@ class MainActivity : Activity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(label("R$", 15f, C.orange, true).apply { gravity = Gravity.CENTER; background = rounded(Color.WHITE, 99) },
             LinearLayout.LayoutParams(dp(38), dp(38)))
-        top.addView(label("Você recebe por pacote", 14f, Color.WHITE, true).apply { setPadding(dp(10), 0, 0, 0) })
+        priceDay = label("Você recebe por pacote hoje", 14f, Color.WHITE, true).apply { setPadding(dp(10), 0, 0, 0) }
+        top.addView(priceDay)
         pc.addView(top)
         val field = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -434,7 +450,8 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
-                    prefs.edit().putString("valor_pacote", s?.toString() ?: "").apply()
+                    if (settingPrice) return
+                    setTodayPrice(s?.toString() ?: "")
                     renderResumo()
                 }
             })
@@ -465,13 +482,107 @@ class MainActivity : Activity() {
 
     private lateinit var memoriaBody: LinearLayout
     private lateinit var priceSummary: TextView
+    private lateinit var priceDay: TextView
 
     private fun hideKeyboard(v: View) {
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
     }
     private lateinit var historyBody: LinearLayout
 
-    private fun price(): Double = prefs.getString("valor_pacote", "")!!.replace(',', '.').toDoubleOrNull() ?: 0.0
+    // valor do pacote: um por dia (domingo e feriado podem pagar diferente)
+    private fun todayKey() = ymd.format(Date())
+    private fun prices() = runCatching { org.json.JSONObject(prefs.getString("precos", "{}")!!) }.getOrDefault(org.json.JSONObject())
+    private fun parseMoney(s: String?) = s?.replace("R$", "")?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: 0.0
+    private fun priceOf(day: String): Double = parseMoney(prices().optString(day, ""))
+    private fun price(): Double = priceOf(todayKey())
+    private fun legacyPrice(): Double = parseMoney(prefs.getString("valor_pacote", ""))
+    private fun setTodayPrice(s: String) {
+        val p = prices()
+        if (parseMoney(s) > 0) p.put(todayKey(), s) else p.remove(todayKey())
+        prefs.edit().putString("precos", p.toString()).putString("valor_pacote", s).apply()
+    }
+    /** Valor usado num dia do histórico: o daquele dia; se não tiver, o último informado. */
+    private fun dayValue(k: String, o: org.json.JSONObject?): Double =
+        o?.optDouble("valor", 0.0)?.takeIf { it > 0 } ?: priceOf(k).takeIf { it > 0 } ?: legacyPrice()
+    private fun fmt2(v: Double) = String.format(Locale("pt", "BR"), "%.2f", v)
+    private var settingPrice = false
+
+    /** Sugestão para hoje: o valor do último dia da mesma semana (ex.: domingo passado); senão, o último usado. */
+    private fun suggestedPrice(): Double {
+        val p = prices(); val keys = p.keys().asSequence().sortedDescending().toList()
+        val dow = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
+        val same = keys.firstOrNull { k -> runCatching { java.util.Calendar.getInstance().apply { time = ymd.parse(k)!! }.get(java.util.Calendar.DAY_OF_WEEK) == dow }.getOrDefault(false) }
+        return parseMoney(same?.let { p.optString(it) }) .takeIf { it > 0 } ?: keys.firstOrNull()?.let { parseMoney(p.optString(it)) }?.takeIf { it > 0 } ?: legacyPrice()
+    }
+
+    /** Pergunta o valor do pacote uma vez por dia (só para quem já usou o valor antes). */
+    private fun askDailyPrice(force: Boolean = false) {
+        val today = todayKey()
+        if (!force && (price() > 0 || prefs.getString("preco_perguntado", "") == today || legacyPrice() <= 0)) return
+        prefs.edit().putString("preco_perguntado", today).apply()
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val field = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = rounded(C.bg, 16, C.line, 1); setPadding(dp(16), dp(2), dp(16), dp(2))
+        }
+        field.addView(label("R$", 26f, C.mute, true))
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(suggestedPrice().takeIf { it > 0 }?.let { fmt2(it) } ?: ""); hint = "0,00"; textSize = 32f
+            setTextColor(C.ink); background = null; setPadding(dp(10), dp(8), 0, dp(8)); setSelectAllOnFocus(true)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        }
+        field.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(field)
+        // valores recentes, um toque
+        val recent = prices().let { p -> p.keys().asSequence().sortedDescending().map { parseMoney(p.optString(it)) }.filter { it > 0 }.distinct().take(3).toList() }
+        if (recent.size > 1) {
+            body.addView(label("Valores recentes", 12f, C.mute, true).apply { setPadding(dp(2), dp(14), 0, dp(6)) })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            recent.forEach { v ->
+                row.addView(label("R$ ${fmt2(v)}", 14f, C.primary, true).apply {
+                    gravity = Gravity.CENTER; setPadding(dp(14), dp(9), dp(14), dp(9)); background = rounded(C.soft, 99)
+                    setOnClickListener { input.setText(fmt2(v)); input.setSelection(input.text.length) }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+            }
+            body.addView(row)
+        }
+        val dayName = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date()).replaceFirstChar { it.uppercase() }
+        panel("Quanto vale o pacote hoje?", "$dayName · domingo e feriado podem pagar diferente", body, "Confirmar") {
+            val v = parseMoney(input.text.toString())
+            if (v > 0) { setTodayPrice(fmt2(v)); render() }
+        }
+    }
+
+    /** Painel de baixo com título, conteúdo livre e botão principal. */
+    private fun panel(title: String, subtitle: String?, body: View, button: String, onButton: () -> Unit): android.app.Dialog {
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val r = dp(26).toFloat()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            setPadding(dp(20), dp(10), dp(20), dp(18))
+        }
+        root.addView(View(this).apply { background = rounded(C.line, 99) },
+            LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14) })
+        root.addView(label(title, 19f, C.ink, true))
+        if (!subtitle.isNullOrBlank()) root.addView(label(subtitle, 13f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
+        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+        root.addView(label(button, 16f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(15), 0, dp(15))
+            background = gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+            setOnClickListener { dialog.dismiss(); onButton() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM); setDimAmount(0.45f)
+        }
+        dialog.show()
+        return dialog
+    }
     private fun money(v: Double) = java.text.NumberFormat.getCurrencyInstance(Locale("pt", "BR")).format(v)
 
     // ---- Resumo: métricas escolhidas, períodos e calendário ----
@@ -482,15 +593,48 @@ class MainActivity : Activity() {
     private var selDay: String? = null
     private val ymd get() = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
+    private var metricValues: Map<String, String> = emptyMap()
+
+    /** Escolher o que aparece em "Hoje": cartões que você liga e desliga com um toque. */
     private fun chooseMetrics() {
-        val cur = chosenMetrics()
-        val checked = METRICS.map { it in cur }.toBooleanArray()
-        AlertDialog.Builder(this).setTitle("O que mostrar no resumo")
-            .setMultiChoiceItems(METRICS.map { it.replaceFirstChar { c -> c.uppercase() } }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
-            .setPositiveButton("Pronto") { _, _ ->
-                prefs.edit().putString("resumo_metricas", METRICS.filterIndexed { i, _ -> checked[i] }.joinToString(",")).apply()
-                renderResumo()
-            }.setNegativeButton("Cancelar", null).show()
+        val chosen = chosenMetrics().toMutableSet()
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val icons = mapOf("pacotes" to R.drawable.ic_box, "paradas" to R.drawable.ic_pin, "clientes" to R.drawable.ic_person,
+            "prédios/condomínios" to R.drawable.ic_list, "bairros" to R.drawable.ic_chart, "bipados" to R.drawable.ic_barcode)
+        fun paint(tile: LinearLayout, k: String) {
+            val on = k in chosen
+            tile.background = if (on) rounded(C.soft, 18, C.primary, 2) else rounded(Color.WHITE, 18, C.line, 1)
+            (tile.getChildAt(0) as LinearLayout).getChildAt(2).let { chk ->
+                (chk as TextView).text = if (on) "✓" else ""
+                chk.background = if (on) rounded(C.primary, 99) else rounded(Color.WHITE, 99, C.line, 2)
+            }
+        }
+        METRICS.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(10)) }
+            pair.forEachIndexed { i, k ->
+                val tile = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(12), dp(14)) }
+                val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                top.addView(FrameLayout(this).apply {
+                    background = rounded(C.soft, 12)
+                    addView(icon(icons[k] ?: R.drawable.ic_box, C.primary, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                }, LinearLayout.LayoutParams(dp(34), dp(34)))
+                top.addView(label("", 12f, Color.WHITE, true).apply { gravity = Gravity.CENTER },
+                    LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(0) })
+                // espaço entre ícone e marcador
+                top.addView(View(this), 1, LinearLayout.LayoutParams(0, 1, 1f))
+                tile.addView(top)
+                tile.addView(label(metricValues[k] ?: "0", 22f, C.ink, true).apply { setPadding(0, dp(10), 0, 0) })
+                tile.addView(label(k.replaceFirstChar { it.uppercase() }, 12.5f, C.mute).apply { setPadding(0, dp(2), 0, 0) })
+                tile.setOnClickListener { if (k in chosen) chosen -= k else chosen += k; paint(tile, k) }
+                paint(tile, k)
+                row.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i == 0) marginEnd = dp(10) })
+            }
+            grid.addView(row)
+        }
+        panel("O que mostrar em Hoje", "Toque para ligar ou desligar cada número.", grid, "Pronto") {
+            prefs.edit().putString("resumo_metricas", METRICS.filter { it in chosen }.joinToString(",")).apply()
+            renderResumo()
+        }
     }
 
     private fun chip(text: String, on: Boolean, onClick: () -> Unit) = label(text, 13f, if (on) Color.WHITE else C.ink, true).apply {
@@ -510,8 +654,10 @@ class MainActivity : Activity() {
         // cabeçalho da seção com o seletor
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(section("Hoje"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(label("Escolher ▾", 13f, C.primary, true).apply {
-            setPadding(dp(12), dp(7), dp(12), dp(7)); background = rounded(C.soft, 99); setOnClickListener { chooseMetrics() }
+        head.addView(label("Escolher", 13f, C.primary, true).apply {
+            setPadding(dp(14), dp(7), dp(14), dp(7)); background = rounded(C.soft, 99, Color.parseColor("#D5DCFF"), 1); setOnClickListener { chooseMetrics() }
+            setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_list)!!.mutate().apply { setTint(C.primary); setBounds(0, 0, dp(16), dp(16)) }, null, null, null)
+            compoundDrawablePadding = dp(6)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         resumoBody.addView(head)
 
@@ -522,6 +668,7 @@ class MainActivity : Activity() {
             "prédios/condomínios" to Triple("$condos", "prédios/condomínios", C.ink),
             "bairros" to Triple("${hoods.size}", "bairros", C.ink),
             "bipados" to Triple("$scanned", "bipados", C.ok))
+        metricValues = all.mapValues { it.value.first }
         val shown = METRICS.filter { it in chosen }.map { all.getValue(it) }
         fun tile(n: String, cap: String, color: Int) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 18, Color.parseColor("#EDEFF5"), 1); lift(1); setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -536,6 +683,11 @@ class MainActivity : Activity() {
             if (pair.size == 1) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(10) })
             resumoBody.addView(r)
         }
+        if (!priceInput.hasFocus()) {
+            val want = price().takeIf { it > 0 }?.let { fmt2(it) } ?: ""
+            if (parseMoney(priceInput.text.toString()) != price()) { settingPrice = true; priceInput.setText(want); settingPrice = false }
+        }
+        priceDay.text = "Você recebe por pacote hoje (" + SimpleDateFormat("EEEE", Locale("pt", "BR")).format(Date()) + ")"
         priceSummary.text = if (price() > 0) "Hoje: $pac pacotes × ${money(price())} = ${money(pac * price())}" else "Digite o valor para calcular o ganho do dia"
 
         if ("bairros" in chosen && hoods.isNotEmpty()) {
@@ -558,27 +710,69 @@ class MainActivity : Activity() {
         // memória
         memoriaBody.removeAllViews()
         val m = Memory.stats(this)
-        val mc = card()
-        mc.addView(label("${m.streets} ruas conhecidas · ${m.corrections} correções · ${m.merges} junções", 14f, C.ink, true))
-        mc.addView(link("Apagar memória") {
-            AlertDialog.Builder(this).setTitle("Apagar memória da região?")
-                .setMessage("O app esquece ruas aprendidas, correções e junções feitas à mão.")
-                .setPositiveButton("Apagar") { _, _ -> Memory.clear(this); refresh() }.setNegativeButton("Cancelar", null).show()
-        })
+        val mc = card().apply { isClickable = true; setOnClickListener { memoryMenu() } }
+        val mrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        listOf(Triple("${m.streets}", "ruas conhecidas", C.primary), Triple("${m.corrections}", "correções", C.orange), Triple("${m.merges}", "junções", C.ok)).forEach { (n, cap, col) ->
+            mrow.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label(n, 22f, col, true)); addView(label(cap, 12f, C.mute).apply { setPadding(0, dp(2), 0, 0) })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        mrow.addView(label("›", 26f, C.mute, true))
+        mc.addView(mrow)
+        mc.addView(label("Toque para ver e conferir", 12.5f, C.primary, true).apply { setPadding(0, dp(10), 0, 0) })
         memoriaBody.addView(mc)
 
         // histórico (guarda até ~1 ano; um valor por pacote só)
         val today = ymd.format(Date())
         val hist = org.json.JSONObject(prefs.getString("historico", "{}")!!)
-        if (pac > 0) hist.put(today, org.json.JSONObject().put("pac", pac).put("paradas", stops.size))
+        if (pac > 0) hist.put(today, org.json.JSONObject().put("pac", pac).put("paradas", stops.size).apply { if (price() > 0) put("valor", price()) })
         hist.keys().asSequence().sortedDescending().toList().drop(400).forEach { hist.remove(it) }
         prefs.edit().putString("historico", hist.toString()).apply()
         renderHistory(hist, today)
     }
 
+    /** Memória da região: submenu com ruas, correções e junções para conferir. */
+    private fun memoryMenu() {
+        val m = Memory.stats(this)
+        sheet("Memória da região", "Tudo fica só no seu celular.", listOf(
+            SheetItem("Ruas conhecidas", "${m.streets} ruas aprendidas pelo app", iconRes = R.drawable.ic_pin, tint = C.primary) { showStreets() },
+            SheetItem("Correções", "${m.corrections} endereços que você corrigiu", iconRes = R.drawable.ic_check, tint = C.orange) { showCorrections() },
+            SheetItem("Junções", "${m.merges} paradas que você juntou", iconRes = R.drawable.ic_list, tint = C.ok) { showMerges() },
+            SheetItem("Apagar memória", "Esquece ruas, correções e junções", iconRes = R.drawable.ic_delete, tint = C.danger, titleColor = C.danger) {
+                AlertDialog.Builder(this).setTitle("Apagar memória da região?")
+                    .setMessage("O app esquece ruas aprendidas, correções e junções feitas à mão.")
+                    .setPositiveButton("Apagar") { _, _ -> Memory.clear(this); refresh() }.setNegativeButton("Cancelar", null).show()
+            }
+        ))
+    }
+
+    private fun showStreets() {
+        val list = Memory.streetList(this)
+        sheet("Ruas conhecidas", "${list.size} ruas", list.map { SheetItem(it, null, iconRes = R.drawable.ic_pin, tint = C.primary) { memoryMenu() } }, searchable = true)
+    }
+
+    private fun showCorrections() {
+        val list = Memory.correctionList(this)
+        sheet("Correções", if (list.isEmpty()) "Você ainda não corrigiu nenhum endereço." else "${list.size} correções — o app usa sempre a versão corrigida",
+            list.map { (antes, agora) ->
+                SheetItem(agora.split(',').firstOrNull()?.trim().orEmpty().ifBlank { agora }, "Lido antes: $antes", iconRes = R.drawable.ic_check, tint = C.orange) { memoryMenu() }
+            }, searchable = true)
+    }
+
+    private fun showMerges() {
+        val set = getSharedPreferences("organizador", MODE_PRIVATE).getStringSet("juntar", emptySet())!!
+        // mostra o nome da rua da lista atual quando der; senão, o que foi guardado
+        val names = HashMap<String, String>()
+        stops.forEach { st -> st.clients.forEach { (_, n) -> names[n.place] = listOf(n.street, n.number).filter { it.isNotBlank() }.joinToString(", ") } }
+        fun nice(place: String) = names[place] ?: place.substringBefore('|').replaceFirstChar { it.uppercase() } + ", " + place.substringAfter('|')
+        val list = set.mapNotNull { it.split('§').takeIf { p -> p.size == 2 } }.map { (a, b) -> nice(a) to nice(b) }.sortedBy { it.first }
+        sheet("Junções", if (list.isEmpty()) "Você ainda não juntou nenhuma parada." else "${list.size} junções — viram uma parada só no Excel",
+            list.map { (a, b) -> SheetItem(a, "junto com $b", iconRes = R.drawable.ic_list, tint = C.ok) { memoryMenu() } }, searchable = true)
+    }
+
     private fun renderHistory(hist: org.json.JSONObject, today: String) {
         historyBody.removeAllViews()
-        val valor = price()
         fun day(k: String) = hist.optJSONObject(k)
 
         // --- ganhos por período ---
@@ -599,17 +793,17 @@ class MainActivity : Activity() {
             }
         }
         val from = ymd.format(start.time)
-        var pk = 0; var ps = 0; var dias = 0
-        hist.keys().forEach { k -> if (k in from..today) { val o = hist.getJSONObject(k); pk += o.optInt("pac"); ps += o.optInt("paradas"); dias++ } }
+        var pk = 0; var ps = 0; var dias = 0; var ganho = 0.0
+        hist.keys().forEach { k -> if (k in from..today) { val o = hist.getJSONObject(k); pk += o.optInt("pac"); ps += o.optInt("paradas"); dias++; ganho += o.optInt("pac") * dayValue(k, o) } }
         val br = SimpleDateFormat("dd/MM", Locale.US)
         val range = if (per == "diário") "Hoje" else "${br.format(start.time)} até hoje"
         historyBody.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = gradient(Color.parseColor("#3557FF"), Color.parseColor("#1B2A9E"), radiusDp = 20); lift(3)
             setPadding(dp(18), dp(16), dp(18), dp(16))
             addView(label(range, 12.5f, Color.parseColor("#C9D2FF"), true))
-            addView(label(if (valor > 0) money(pk * valor) else "—", 30f, Color.WHITE, true).apply { setPadding(0, dp(4), 0, dp(2)) })
+            addView(label(if (ganho > 0) money(ganho) else "—", 30f, Color.WHITE, true).apply { setPadding(0, dp(4), 0, dp(2)) })
             addView(label("$pk pacotes · $ps paradas · $dias ${if (dias == 1) "dia" else "dias"}", 13.5f, Color.WHITE))
-            if (valor <= 0) addView(label("Informe o valor por pacote acima para ver o ganho.", 12f, Color.parseColor("#C9D2FF")).apply { setPadding(0, dp(6), 0, 0) })
+            if (ganho <= 0 && pk > 0) addView(label("Informe o valor do pacote acima para ver o ganho.", 12f, Color.parseColor("#C9D2FF")).apply { setPadding(0, dp(6), 0, 0) })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10); bottomMargin = dp(14) })
 
         // --- calendário ---
@@ -664,9 +858,9 @@ class MainActivity : Activity() {
                 addView(label(nice, 13.5f, C.deep, true))
                 if (o == null) addView(label("Sem entregas registradas neste dia.", 13f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
                 else {
-                    val g = o.optInt("pac") * valor
-                    addView(label(if (valor > 0) money(g) else "—", 24f, Color.parseColor("#0F7A4D"), true).apply { setPadding(0, dp(4), 0, 0) })
-                    addView(label("${o.optInt("pac")} pacotes · ${o.optInt("paradas")} paradas", 13.5f, C.ink))
+                    val v = dayValue(k, o); val g = o.optInt("pac") * v
+                    addView(label(if (g > 0) money(g) else "—", 24f, Color.parseColor("#0F7A4D"), true).apply { setPadding(0, dp(4), 0, 0) })
+                    addView(label("${o.optInt("pac")} pacotes · ${o.optInt("paradas")} paradas" + (if (v > 0) " · R$ ${fmt2(v)} por pacote" else ""), 13.5f, C.ink))
                 }
             }
             cal.addView(d, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -678,6 +872,55 @@ class MainActivity : Activity() {
                 .setNegativeButton("Cancelar", null).show()
         }.apply { setTextColor(C.danger) })
         historyBody.addView(cal)
+    }
+
+    // ---------------- hall de entrada (primeira guia) ----------------
+    private lateinit var hallTop: LinearLayout
+    private lateinit var hallShortcuts: LinearLayout
+    private lateinit var howHead: LinearLayout
+    private lateinit var howArrow: TextView
+    private lateinit var howCard: View
+    private var howOpen: Boolean? = null     // null = aberto só quando ainda não tem lista
+
+    private fun renderHall() {
+        hallTop.removeAllViews(); hallShortcuts.removeAllViews()
+        val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val hello = when { h < 12 -> "Bom dia"; h < 18 -> "Boa tarde"; else -> "Boa noite" }
+        val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date()).replaceFirstChar { it.uppercase() }
+        val pac = items.sumOf { it.count.coerceAtLeast(1) }
+        hallTop.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(16))
+            addView(label("$hello! 👋", 22f, C.ink, true))
+            addView(label(date, 13.5f, C.mute).apply { setPadding(0, dp(3), 0, dp(8)) })
+            addView(label(if (items.isEmpty()) "Pronto para a rota de hoje? Abra o app de entregas e toque na bolha do PackRota."
+                else "Sua lista de hoje: $pac pacotes em ${stops.size} paradas.", 14.5f, C.ink).apply { setLineSpacing(0f, 1.2f) })
+        })
+        if (items.isNotEmpty()) {
+            hallShortcuts.addView(section("Atalhos"))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val rev = stops.count { it.review != null } + sugs.size
+            val done = ScanStore.totalScanned(this)
+            val ganho = pac * price()
+            fun tile(ic: Int, value: String, cap: String, col: Int, tab: Int, last: Boolean) {
+                row.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; background = touchable(rounded(Color.WHITE, 18, Color.parseColor("#EDEFF5"), 1), Color.argb(30, 47, 75, 255))
+                    lift(1); setPadding(dp(12), dp(12), dp(12), dp(12)); isClickable = true; setOnClickListener { selectTab(tab) }
+                    addView(FrameLayout(this@MainActivity).apply {
+                        background = rounded(Color.argb(28, Color.red(col), Color.green(col), Color.blue(col)), 12)
+                        addView(icon(ic, col, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                    }, LinearLayout.LayoutParams(dp(32), dp(32)))
+                    addView(label(value, 17f, C.ink, true).apply { setPadding(0, dp(10), 0, 0); maxLines = 1 })
+                    addView(label(cap, 11.5f, C.mute).apply { setPadding(0, dp(2), 0, 0); maxLines = 2 })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (!last) marginEnd = dp(10) })
+            }
+            tile(R.drawable.ic_list, if (rev == 0) "✓" else "$rev", if (rev == 0) "paradas prontas" else "para revisar", C.primary, 1, false)
+            tile(R.drawable.ic_barcode, "$done/$pac", "bipados", C.ok, 2, false)
+            tile(R.drawable.ic_chart, if (ganho > 0) money(ganho) else "—", "ganho de hoje", C.orange, 3, true)
+            hallShortcuts.addView(row)
+        }
+        val open = howOpen ?: items.isEmpty()
+        howCard.visibility = if (open) View.VISIBLE else View.GONE
+        howArrow.text = if (open) "▴" else "▾"
     }
 
     private fun renderMainButton() {
@@ -991,6 +1234,7 @@ class MainActivity : Activity() {
             "Ao iniciar, abre: <b>" + android.text.TextUtils.htmlEncode(appName ?: "escolher app") + "</b> &nbsp;<font color='#2F4BFF'>trocar</font>",
             android.text.Html.FROM_HTML_MODE_LEGACY)
         renderMainButton()
+        renderHall()
 
         // guia Paradas: filtros
         chipAll.text = "Todas (${stops.size})"
