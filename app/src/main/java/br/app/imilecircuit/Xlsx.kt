@@ -7,7 +7,7 @@ import java.util.zip.ZipOutputStream
 /** Gera um .xlsx simples (uma aba, só texto), sem bibliotecas externas. */
 object Xlsx {
     val HEADER = listOf(
-        "ID", "Address Line 1", "Address Line 2", "City", "State", "Zip", "Country",
+        "Address Line 1", "Address Line 2", "City", "State", "Zip", "Country",
         "Recipient Name", "Package Count", "Notes"
     )
 
@@ -17,15 +17,14 @@ object Xlsx {
      *  - Address Line 2: bairro
      *  - Package Count: soma dos pacotes; nomes e apartamentos vão nas notas
      */
-    fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.mapIndexed { i, s ->
+    fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.map { s ->
         val names = s.clients.map { it.first.name }.filter { it.isNotBlank() }.distinct()
+        // notas: só quem recebe e o apartamento/bloco (a quantidade vai na coluna Package Count, que o Circuit entende)
         val detail = s.clients.joinToString(" | ") { (d, n) ->
-            val pac = d.count.coerceAtLeast(1)
             listOf(d.name.ifBlank { "?" }, n.comp).filter { it.isNotBlank() }.joinToString(" - ") +
-                (if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "") + " · $pac pac."
+                (if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "")
         }
         listOf(
-            "${i + 1}",                 // número da parada = o que a bipagem mostra; no Circuit aparece como ID
             s.title,
             s.district,
             s.city, s.state, "", "Brasil",

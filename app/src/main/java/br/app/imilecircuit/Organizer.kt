@@ -141,6 +141,7 @@ object Organizer {
     fun stops(ctx: Context, list: List<Delivery>): List<Stop> {
         val prefs = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
         val merges = prefs.getStringSet("juntar", emptySet())!!.mapNotNull { it.split("§").takeIf { p -> p.size == 2 } }
+        val reviewed = prefs.getStringSet("revisado", emptySet())!!
         val separate = prefs.getStringSet("separar", emptySet())!!
 
         val norms = list.map { normalize(ctx, it) }
@@ -178,7 +179,8 @@ object Organizer {
             val number = clients.filter { it.second.number.isNotEmpty() }
                 .groupBy { it.second.number }.maxByOrNull { (_, v) -> v.sumOf { it.first.count.coerceAtLeast(1) } }?.key ?: ""
             val rep = clients.firstOrNull { it.second.number == number }?.second ?: clients[0].second
-            Stop(rep.street, number, rep.district, rep.city, rep.state, clients, review(clients, rep, number))
+            val ok = clients.all { clientKey(it.first) in reviewed }
+            Stop(rep.street, number, rep.district, rep.city, rep.state, clients, if (ok) null else review(clients, rep, number))
         }.sortedWith(compareBy({ plain(it.district) }, { plain(it.street) }, { it.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }))
     }
 
@@ -249,8 +251,18 @@ object Organizer {
         p.edit().putStringSet("nao_juntar", set).apply()
     }
 
+    fun clientKey(d: Delivery) = norm(d.name) + "|" + norm(d.raw)
+
+    /** "Está certo": a parada sai da lista de revisão na hora (e continua assim nas próximas leituras). */
+    fun markReviewed(ctx: Context, st: Stop) {
+        val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
+        val set = p.getStringSet("revisado", emptySet())!!.toMutableSet().apply { addAll(st.clients.map { clientKey(it.first) }) }
+        p.edit().putStringSet("revisado", set).apply()
+    }
+
     /** Corrige o endereço de uma parada (rua e número). Vale para todos os clientes dela e fica na memória. */
     fun correct(ctx: Context, st: Stop, street: String, number: String) {
+        markReviewed(ctx, st)
         st.clients.forEach { (d, n) ->
             val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
             val first = listOf(street.trim(), number.trim(), n.comp).filter { it.isNotBlank() }.joinToString(" ")
