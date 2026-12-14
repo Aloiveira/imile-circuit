@@ -58,15 +58,16 @@ class BubbleView(ctx: Context) : View(ctx) {
         }
         val colors = if (auto) intArrayOf(Color.parseColor("#3D5BFF"), Color.parseColor("#1F2FC4"))
                      else intArrayOf(Color.parseColor("#FF9A3D"), Color.parseColor("#EE5A1F"))
+        fill.color = Color.WHITE   // opaco: o pulso deixava a tinta transparente e a bolinha sumia
         fill.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, colors, null, Shader.TileMode.CLAMP)
         c.drawCircle(cx, cy, r, fill)
         fill.shader = null
         if (auto) {
-            ring.strokeWidth = 3f * d; ring.color = Color.argb(90, 255, 255, 255)
+            ring.strokeWidth = 3.5f * d; ring.color = Color.argb(70, 255, 255, 255)
             arc.set(cx - r + 5 * d, cy - r + 5 * d, cx + r - 5 * d, cy + r - 5 * d)
             c.drawOval(arc, ring)
             ring.color = Color.WHITE
-            c.drawArc(arc, angle, 100f, false, ring)
+            c.drawArc(arc, angle, 110f, false, ring)
         }
         val icon = if (auto) pause else scan
         val s = (if (auto) 16 else 22) * d

@@ -474,6 +474,14 @@ class ReaderService : AccessibilityService() {
         worker.post { goTop() }
     }
 
+    /** ↻ Reler: começa de novo do topo; só entram entregas que ainda não estão na lista (nada duplica). */
+    private fun reread() {
+        if (scanning) { scanning = false; worker.removeCallbacksAndMessages(null) }
+        busy = false
+        startScan()
+        say("Relendo do topo…")
+    }
+
     private fun stopScan(msg: String?) {
         if (!scanning) return
         scanning = false
@@ -706,6 +714,14 @@ class ReaderService : AccessibilityService() {
         countSub = sub
         capsule.addView(View(this).apply { setBackgroundColor(C.line) }, LinearLayout.LayoutParams(dp(28), dp(1)))
         capsule.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_refresh)
+            imageTintList = android.content.res.ColorStateList.valueOf(C.primary)
+            setPadding(dp(11), dp(11), dp(11), dp(11)); contentDescription = "Reler a lista do começo"
+            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 47, 75, 255))
+            isClickable = true
+            setOnClickListener { reread() }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(4) })
+        capsule.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_check)
             imageTintList = android.content.res.ColorStateList.valueOf(C.ok)
             setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Concluir e voltar ao PackRota"
@@ -716,7 +732,7 @@ class ReaderService : AccessibilityService() {
                 startActivity(Intent(this@ReaderService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(2) })
-        root.addView(capsule)
+        root.addView(capsule, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val fb = label("", 12f, Color.WHITE, true).apply {
             background = rounded(Color.argb(240, 16, 21, 48), 12)
