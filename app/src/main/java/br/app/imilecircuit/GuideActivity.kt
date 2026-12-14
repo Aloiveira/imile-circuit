@@ -51,14 +51,15 @@ class GuideActivity : Activity() {
     private lateinit var action: TextView
     private lateinit var next: TextView
     private lateinit var back: TextView
+    private lateinit var help: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.parseColor("#3557FF")
         steps = buildList {
             add(Step.INTRO)
+            if (restricted) add(Step.RESTRICT)   // primeiro libera; sem isso a chave do PackRota fica bloqueada
             add(Step.LIST)
-            if (restricted) add(Step.RESTRICT)
             add(Step.ENABLE)
             add(Step.OVERLAY)
             add(Step.DONE)
@@ -93,6 +94,14 @@ class GuideActivity : Activity() {
             background = gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
         }
         bottom.addView(action)
+        help = label("A opção não apareceu", 14f, C.primary, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0); visibility = View.GONE
+            setOnClickListener {
+                android.widget.Toast.makeText(this@GuideActivity, "Toque no PackRota, dê OK no aviso \"Configuração restrita\" e volte aqui", android.widget.Toast.LENGTH_LONG).show()
+                openAccessibility()
+            }
+        }
+        bottom.addView(help)
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
         back = label("‹ Voltar", 15f, C.mute, true).apply { setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { go(pos - 1) } }
         next = label("Já fiz, próximo ›", 15f, C.primary, true).apply { gravity = Gravity.END; setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { go(pos + 1) } }
@@ -130,7 +139,8 @@ class GuideActivity : Activity() {
         }
         back.visibility = if (i == 0 || s == Step.DONE) View.INVISIBLE else View.VISIBLE
         next.visibility = if (s == Step.INTRO || s == Step.DONE) View.INVISIBLE else View.VISIBLE
-        phone.setScene(s.ordinal, restricted, appsSection)
+        phone.setScene(s.ordinal, false, appsSection)
+        help.visibility = if (s == Step.RESTRICT) View.VISIBLE else View.GONE
         val acc = ReaderService.isEnabled(this)
         when (s) {
             Step.INTRO -> {
@@ -141,17 +151,16 @@ class GuideActivity : Activity() {
                 setAction("Começar") { go(1) }
             }
             Step.LIST -> {
-                title.text = "1. Encontre o PackRota"
+                title.text = "${steps.indexOf(Step.LIST)}. Encontre o PackRota"
                 body.text = "Toque no botão abaixo. Vai abrir a tela de Acessibilidade.\n\n" +
-                    "Procure \"$appsSection\" (em alguns celulares: \"Serviços instalados\") e toque em \"PackRota – leitura de entregas\"." +
-                    if (restricted) "\n\nVai aparecer o aviso \"Configuração restrita\". É normal! Toque em OK e volte aqui — o próximo passo libera." else ""
+                    "Procure \"$appsSection\" (em alguns celulares: \"Serviços instalados\") e toque em \"PackRota – leitura de entregas\"."
                 setAction("Abrir Acessibilidade") { openAccessibility() }
             }
             Step.RESTRICT -> {
-                title.text = "2. Libere as configurações restritas"
+                title.text = "${steps.indexOf(Step.RESTRICT)}. Libere as configurações restritas"
                 body.text = "Como o PackRota não veio da Play Store, o Android pede essa liberação uma vez.\n\n" +
                     "Toque no botão abaixo. Na tela do app, toque nos três pontinhos ⋮ no canto de cima e escolha \"Permitir configurações restritas\". Confirme com sua senha ou digital.\n\n" +
-                    "Se os três pontinhos não aparecerem, faça o passo anterior de novo (tocar no PackRota na Acessibilidade) e volte."
+                    "Não apareceu a opção? Em alguns Androids ela só aparece depois de tentar ativar uma vez. Toque em \"A opção não apareceu\" abaixo, toque no PackRota, dê OK no aviso e volte aqui."
                 setAction("Abrir informações do app") {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                 }
