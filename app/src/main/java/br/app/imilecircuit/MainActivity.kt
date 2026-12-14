@@ -681,7 +681,12 @@ class MainActivity : Activity() {
         shown.chunked(2).forEach { pair ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(10)) }
             pair.forEachIndexed { k, (n, cap, col) ->
-                r.addView(tile(n, cap, col), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (k == 0) marginEnd = dp(10) })
+                val t = tile(n, cap, col)
+                if (cap == "bairros") {
+                    t.addView(label("Toque para juntar iguais", 11f, C.primary, true).apply { setPadding(0, dp(4), 0, 0) })
+                    t.isClickable = true; t.setOnClickListener { districtsSheet() }
+                }
+                r.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (k == 0) marginEnd = dp(10) })
             }
             if (pair.size == 1) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(10) })
             resumoBody.addView(r)
@@ -733,6 +738,31 @@ class MainActivity : Activity() {
         hist.keys().asSequence().sortedDescending().toList().drop(400).forEach { hist.remove(it) }
         prefs.edit().putString("historico", hist.toString()).apply()
         renderHistory(hist, today)
+    }
+
+    /** Bairros de hoje: toque num bairro para dizer que ele é o mesmo que outro (o app aprende). */
+    private fun districtsSheet() {
+        val hoods = stops.filter { it.district.isNotBlank() }.groupBy { it.district }
+            .map { (d, v) -> Triple(d, v.size, v.sumOf { it.packages }) }.sortedByDescending { it.third }
+        val merges = Organizer.districtMerges(this)
+        val items = hoods.map { (d, n, p) ->
+            SheetItem(d, "$n paradas · $p pacotes · tocar para juntar com outro", iconRes = R.drawable.ic_pin, tint = C.primary) { chooseSameDistrict(d, hoods.map { it.first }) }
+        } + merges.map { (from, to) ->
+            SheetItem("$from → $to", "Juntados por você · tocar para separar", iconRes = R.drawable.ic_list, tint = C.ok) {
+                AlertDialog.Builder(this).setTitle("Separar bairros?").setMessage("\"$from\" volta a contar como um bairro separado.")
+                    .setPositiveButton("Separar") { _, _ -> Organizer.unmergeDistrict(this, from); refresh() }.setNegativeButton("Cancelar", null).show()
+            }
+        }
+        sheet("Bairros de hoje", "${hoods.size} bairros · junte os que são o mesmo lugar", items, searchable = true)
+    }
+
+    private fun chooseSameDistrict(d: String, all: List<String>) {
+        val others = all.filter { it != d }.sortedByDescending { Same.ratio(norm(it).replace(" ", ""), norm(d).replace(" ", "")) }
+        sheet("\"$d\" é o mesmo que…", "Escolha o bairro que deve ficar. O app lembra nos próximos dias.",
+            others.map { o -> SheetItem(o, null, iconRes = R.drawable.ic_pin, tint = C.primary) {
+                Organizer.mergeDistrict(this, d, o); refresh()
+                Toast.makeText(this, "Juntado: $d → $o", Toast.LENGTH_SHORT).show()
+            } }, searchable = true)
     }
 
     /** Memória da região: submenu com ruas, correções e junções para conferir. */

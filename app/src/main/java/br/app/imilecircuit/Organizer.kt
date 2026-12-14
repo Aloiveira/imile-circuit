@@ -70,7 +70,42 @@ object Organizer {
 
     // cache: cada endereço é arrumado uma vez só (a lista inteira não é refeita a cada toque)
     private val cache = HashMap<String, Norm>()
-    @Synchronized fun invalidate() { cache.clear() }
+    @Synchronized fun invalidate() { cache.clear(); aliases = null }
+
+    // ---------------------------------------------------------------- bairros iguais (você junta, o app aprende)
+    @Volatile private var aliases: org.json.JSONObject? = null
+    private fun aliasMap(ctx: Context): org.json.JSONObject = aliases ?: runCatching {
+        org.json.JSONObject(ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).getString("bairros_iguais", "{}")!!)
+    }.getOrDefault(org.json.JSONObject()).also { aliases = it }
+
+    /** Nome do bairro depois das junções que você fez ("Jardim Leônidas" -> "Jardim Leônidas Moreira"). */
+    fun canonicalDistrict(ctx: Context, d: String): String = if (d.isBlank()) d else aliasMap(ctx).optString(norm(d), d)
+
+    /** Lista de junções de bairro: (bairro juntado, bairro que ficou). */
+    fun districtMerges(ctx: Context): List<Pair<String, String>> {
+        val o = aliasMap(ctx); val shown = o.optJSONObject("_nomes") ?: org.json.JSONObject()
+        return o.keys().asSequence().filter { it != "_nomes" }.map { (shown.optString(it, it)) to o.getString(it) }.toList().sortedBy { it.second }
+    }
+
+    fun mergeDistrict(ctx: Context, from: String, to: String) {
+        val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
+        val o = runCatching { org.json.JSONObject(p.getString("bairros_iguais", "{}")!!) }.getOrDefault(org.json.JSONObject())
+        val names = o.optJSONObject("_nomes") ?: org.json.JSONObject()
+        val target = o.optString(norm(to), to)
+        // quem já apontava para "from" passa a apontar para o novo nome
+        o.keys().asSequence().toList().filter { it != "_nomes" && o.optString(it) == from }.forEach { o.put(it, target) }
+        o.put(norm(from), target); names.put(norm(from), from); o.put("_nomes", names)
+        p.edit().putString("bairros_iguais", o.toString()).apply()
+        invalidate()
+    }
+
+    fun unmergeDistrict(ctx: Context, from: String) {
+        val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
+        val o = runCatching { org.json.JSONObject(p.getString("bairros_iguais", "{}")!!) }.getOrDefault(org.json.JSONObject())
+        o.remove(norm(from)); o.optJSONObject("_nomes")?.remove(norm(from))
+        p.edit().putString("bairros_iguais", o.toString()).apply()
+        invalidate()
+    }
 
     fun normalize(ctx: Context, d: Delivery): Norm {
         val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
@@ -146,7 +181,7 @@ object Organizer {
             val rest = (ws.drop(used) + toks.drop(1 + ws.size)).joinToString(" ")
             suggest = name + "|" + toks[0].trimStart('0').ifEmpty { "0" } + "|" + rest
         }
-        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), number, comp.joinToString(" "), condo, district, city, state, suggest)
+        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), number, comp.joinToString(" "), condo, canonicalDistrict(ctx, district), city, state, suggest)
     }
 
     private fun streetKey(street: String) = plain(street).replace('-', ' ').split(' ')
