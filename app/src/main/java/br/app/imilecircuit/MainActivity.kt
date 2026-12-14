@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private val navItems = mutableListOf<Pair<ImageView, TextView>>()
     private var currentTab = 0
     private val tabs = listOf(
-        Triple("Coleta", R.drawable.ic_download, "Ler a lista do app de entregas"),
+        Triple("Painel", R.drawable.ic_download, "Início: ler a lista do app de entregas"),
         Triple("Paradas", R.drawable.ic_list, "Revisar e gerar o Excel"),
         Triple("Bipagem", R.drawable.ic_barcode, "Conferir pacotes com a câmera"),
         Triple("Resumo", R.drawable.ic_chart, "Números do dia e memória")
@@ -93,8 +93,11 @@ class MainActivity : Activity() {
                 setOnClickListener { selectTab(i) }
             }
             val ic = icon(iconRes, C.mute, 24)
-            val tx = label(name, 12f, C.mute, true).apply { setPadding(0, dp(4), 0, 0) }
-            item.addView(ic); item.addView(tx)
+            val tx = label(name, 12f, C.mute, true).apply {
+                setPadding(0, dp(4), 0, 0); gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER; maxLines = 1
+            }
+            item.addView(ic, LinearLayout.LayoutParams(dp(24), dp(24)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            item.addView(tx, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             navItems += ic to tx
             bar.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -187,7 +190,7 @@ class MainActivity : Activity() {
         top.addView(gearBtn, LinearLayout.LayoutParams(dp(32), dp(32)))
         h.addView(top)
 
-        // status da leitura (guia Coleta)
+        // status da leitura (guia Painel)
         val chip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = rounded(Color.argb(38, 255, 255, 255), 99)
@@ -244,12 +247,12 @@ class MainActivity : Activity() {
                 val rev = stops.count { it.review != null }
                 val sug = sugs.size
                 big(if (stops.isEmpty()) "Nenhuma parada ainda" else if (rev + sug == 0) "Tudo pronto para o Circuit ✓" else "${rev + sug} para conferir",
-                    if (stops.isEmpty()) "Leia a lista na guia Coleta" else "${stops.size} paradas · $rev com ⚠ · $sug possíveis junções")
+                    if (stops.isEmpty()) "Leia a lista na guia Painel" else "${stops.size} paradas · $rev com ⚠ · $sug possíveis junções")
             }
             2 -> {
                 val total = items.sumOf { it.count.coerceAtLeast(1) }
                 val done = ScanStore.totalScanned(this)
-                big("$done de $total bipados", if (total == 0) "Leia a lista na guia Coleta" else if (done >= total) "Todos os pacotes conferidos ✓" else "Faltam ${total - done} pacotes")
+                big("$done de $total bipados", if (total == 0) "Leia a lista na guia Painel" else if (done >= total) "Todos os pacotes conferidos ✓" else "Faltam ${total - done} pacotes")
                 infoBox.addView(bar(if (total == 0) 0f else done.toFloat() / total, Color.parseColor("#4ADE80")).apply {
                     background = rounded(Color.argb(60, 255, 255, 255), 99)
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)).apply { topMargin = dp(10) })
@@ -348,7 +351,7 @@ class MainActivity : Activity() {
         head.addView(suggestBox)
         head.addView(label("Toque numa parada para marcar como certa, corrigir o endereço, juntar, separar ou remover.", 12f, C.mute)
             .apply { setPadding(dp(2), dp(6), dp(2), dp(6)); setLineSpacing(0f, 1.2f) })
-        paradasEmpty = label("Nenhuma parada ainda. Use a guia Coleta para ler a lista do app de entregas.", 14f, C.mute).apply {
+        paradasEmpty = label("Nenhuma parada ainda. Use a guia Painel para ler a lista do app de entregas.", 14f, C.mute).apply {
             setPadding(dp(24), dp(30), dp(24), dp(30)); gravity = Gravity.CENTER
             layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -368,7 +371,7 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(pill("Abrir câmera e bipar", R.drawable.ic_barcode,
             gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) {
-            if (items.isEmpty()) Toast.makeText(this, "Leia a lista na guia Coleta primeiro", Toast.LENGTH_SHORT).show()
+            if (items.isEmpty()) Toast.makeText(this, "Leia a lista na guia Painel primeiro", Toast.LENGTH_SHORT).show()
             else startActivity(Intent(this, ScanActivity::class.java))
         }.apply { lift(6); minimumHeight = dp(60) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         box.addView(label("Bipe o código de barras de cada pacote: o app mostra a parada e o cliente. Na primeira vez, mostre a etiqueta inteira para o app aprender o código.", 12.5f, C.mute)
@@ -1243,7 +1246,7 @@ class MainActivity : Activity() {
         chipAll.setTextColor(if (!onlyReview) Color.WHITE else C.ink)
         chipReview.background = rounded(if (onlyReview) Color.parseColor("#F59E0B") else Color.WHITE, 99, if (onlyReview) null else C.line)
         chipReview.setTextColor(if (onlyReview) Color.WHITE else C.ink)
-        paradasEmpty.text = if (onlyReview && stops.isNotEmpty()) "Nada para revisar. Tudo certo!" else "Nenhuma parada ainda. Use a guia Coleta para ler a lista do app de entregas."
+        paradasEmpty.text = if (onlyReview && stops.isNotEmpty()) "Nada para revisar. Tudo certo!" else "Nenhuma parada ainda. Use a guia Painel para ler a lista do app de entregas."
         paradasEmpty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         if (currentTab == 1) renderSuggestions()
         adapter.notifyDataSetChanged()

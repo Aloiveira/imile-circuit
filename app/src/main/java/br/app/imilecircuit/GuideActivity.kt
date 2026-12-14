@@ -184,7 +184,7 @@ class GuideActivity : Activity() {
             Step.DONE -> {
                 val ov = Settings.canDrawOverlays(this)
                 title.text = if (acc) "Pronto ✓" else "Quase lá"
-                body.text = if (acc) "A leitura está ligada${if (ov) " e a bolha liberada" else ""}. Agora é só abrir o app de entregas pela guia Coleta e tocar na bolha para ler a lista."
+                body.text = if (acc) "A leitura está ligada${if (ov) " e a bolha liberada" else ""}. Agora é só abrir o app de entregas pela guia Painel e tocar na bolha para ler a lista."
                     else "A leitura ainda não está ligada. Volte ao passo 1 e tente de novo — se travar, peça ajuda a alguém e mostre esta tela."
                 setAction(if (acc) "Começar a usar" else "Voltar ao passo 1") { if (acc) finish() else go(1) }
             }
