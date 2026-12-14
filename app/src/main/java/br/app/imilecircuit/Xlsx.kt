@@ -15,22 +15,22 @@ object Xlsx {
      * Uma linha por PARADA (prédio/casa), já organizada pelo Organizador:
      *  - Address Line 1: "Rua Francisco Caminhoa, 162"  (só rua e número: o Circuit acha certo)
      *  - Address Line 2: bairro
-     *  - Package Count: soma dos pacotes; nomes e apartamentos vão nas notas
+     *  - Package Count e Notes: só o número de pacotes; nomes e apartamentos vão em Recipient Name
      */
     fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.map { s ->
-        val names = s.clients.map { it.first.name }.filter { it.isNotBlank() }.distinct()
-        // notas: só quem recebe e o apartamento/bloco (a quantidade vai na coluna Package Count, que o Circuit entende)
-        val detail = s.clients.joinToString(" | ") { (d, n) ->
-            listOf(d.name.ifBlank { "?" }, n.comp).filter { it.isNotBlank() }.joinToString(" - ") +
-                (if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "")
-        }
+        // quem recebe + apto/bloco (para não perder o complemento)
+        val who = s.clients.map { (d, n) ->
+            val extra = listOf(n.comp, if (n.number.isNotEmpty() && n.number != s.number) "nº ${n.number}" else "").filter { it.isNotBlank() }.joinToString(", ")
+            d.name.ifBlank { "?" } + if (extra.isNotEmpty()) " ($extra)" else ""
+        }.distinct()
         listOf(
             s.title,
             s.district,
             s.city, s.state, "", "Brasil",
-            names.joinToString(" / ").take(250),
+            who.joinToString(" / ").take(400),
             s.packages.toString(),
-            detail.take(1000)
+            // notas: só o número de pacotes, limpo (para você ajustar o contador do Circuit)
+            s.packages.toString()
         )
     }
 

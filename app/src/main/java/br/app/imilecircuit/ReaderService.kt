@@ -95,6 +95,12 @@ class ReaderService : AccessibilityService() {
     private var sameCount = 0
     private var lastSig = ""
     private var scanNew = 0
+    private var pageRetry = 1
+    private var prevSigSet: Set<String> = emptySet()
+    private var recovering = false
+    private var rereads = 0
+    private var overlapFixes = 0
+    private var scanStart = 0L
     private var attempt = 1          // 1ª leitura; 2ª e 3ª são releituras automáticas (mais devagar)
     private var passNew = 0
     private var actionScrollWorks = false
@@ -410,7 +416,8 @@ class ReaderService : AccessibilityService() {
     @Synchronized private fun rememberName(c: Card) { if (recent.isEmpty()) recent.addLast(mutableSetOf()); recent.last() += c.key }
     @Synchronized private fun newPage() { recent.addLast(mutableSetOf()); while (recent.size > 3) recent.removeFirst() }
 
-    private fun fullPage(root: AccessibilityNodeInfo): Int? = listRect(root)?.let { it.height() - dp(8) }
+    // rola ~80% da lista: sempre sobra um pedaço da página anterior (nenhum card passa sem ser lido)
+    private fun fullPage(root: AccessibilityNodeInfo): Int? = listRect(root)?.let { (it.height() * 0.8f).toInt() }
 
     /** Linha da foto que corresponde ao nome do cliente (tolera erro de leitura), perto de onde o card está. */
     private fun findName(c: Card, lines: List<OLine>): OLine? {
@@ -468,6 +475,7 @@ class ReaderService : AccessibilityService() {
         if (scanning) { stopScan("Leitura parada"); return }
         scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0; actionScrollWorks = false
         attempt = 1; passNew = 0
+        pageRetry = 1; prevSigSet = emptySet(); recovering = false; rereads = 0; overlapFixes = 0; scanStart = SystemClock.uptimeMillis()
         synchronized(this) { recent.clear() }
         bubble?.auto = true
         say("Indo para o topo…")
@@ -534,9 +542,25 @@ class ReaderService : AccessibilityService() {
             scanNew += n; passNew += n
             val pac = Store.packages(this)
             val tot = total
-            if (tot != null && pac >= tot) { finish(); return@capture }     // bateu o total: para na hora
+            if (tot != null && pac == tot && attempt == 1 && steps > 0) { finish(); return@capture }     // bateu o total: para na hora
             val tent = if (attempt > 1) " (${attempt}ª tentativa)" else ""
             ui { say(tot?.let { "Lendo… $pac de $it pacotes$tent" } ?: "Lendo… $pac pacotes") }
+            // 1) a tela ainda estava mudando? lê a mesma página de novo antes de rolar
+            val sigNow = lastPageSig
+            if (pageRetry > 0 && signatureNow() != sigNow) { pageRetry--; rereads++; worker.postDelayed({ readPage() }, 120); return@capture }
+            pageRetry = 1
+            // 2) a rolagem pulou cards? (nenhum nome da página anterior aparece) -> volta um pouco e lê o trecho
+            val sigSet = sigNow.split('|').filter { it.isNotEmpty() }.toSet()
+            val prev = prevSigSet; prevSigSet = sigSet
+            if (!recovering && prev.isNotEmpty() && sigSet.isNotEmpty() && prev.intersect(sigSet).isEmpty()) {
+                val r0 = rootInActiveWindow; val lr = r0?.let { if (inTarget(it)) listRect(it) else null }
+                if (lr != null) {
+                    recovering = true; overlapFixes++
+                    swipeBack(lr, (lr.height() * 0.45f).toInt()) { settle { readPage() } }
+                    return@capture
+                }
+            }
+            recovering = false
             steps++
             val sig = lastPageSig
             if (sig == lastSig) sameCount++ else sameCount = 0
@@ -571,7 +595,7 @@ class ReaderService : AccessibilityService() {
         // faltou pacote: relê do topo (só entra o que é novo), até 3 tentativas; para se uma tentativa não achar nada
         if (tot != null && pac < tot && attempt < 3 && (attempt == 1 || passNew > 0)) {
             attempt++; passNew = 0
-            steps = 0; sameCount = 0; lastSig = ""
+            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false
             synchronized(this) { recent.clear() }
             ui { say("Faltam ${tot - pac} — relendo (${attempt}ª tentativa)") }
             worker.postDelayed({ goTop() }, 400)
@@ -583,6 +607,8 @@ class ReaderService : AccessibilityService() {
             pac > tot -> "Leu $pac de $tot — pode ter duplicada, confira em Paradas"
             else -> "Faltaram ${tot - pac} pacotes depois de $attempt tentativas — confira"
         }
+        val secs = (SystemClock.uptimeMillis() - scanStart) / 1000
+        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras de página · $overlapFixes correções de rolagem · $pac de ${tot ?: "?"}\n" + lastDump
         stopScan(msg)
         ui { bubble?.flash() }
     }
@@ -644,6 +670,28 @@ class ReaderService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 val hold = Path().apply { moveTo(x, y2); lineTo(x, y2 + 1f) }
                 val stay = stroke.continueStroke(hold, 0, 70L, false)
+                val ok2 = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
+                    override fun onCancelled(gestureDescription: GestureDescription?) { next() }
+                }, null)
+                if (!ok2) next()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) { next() }
+        }, null)
+        if (!ok) next()
+    }
+
+    /** Arrasta para baixo (a lista sobe) px pixels, sem embalo. */
+    private fun swipeBack(list: Rect, px: Int, then: () -> Unit) {
+        val x = list.centerX().toFloat()
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val y1 = (list.top + dp(16)).toFloat()
+        val y2 = (y1 + px + slop).coerceAtMost((list.bottom - dp(8)).toFloat())
+        val stroke = GestureDescription.StrokeDescription(Path().apply { moveTo(x, y1); lineTo(x, y2) }, 0, 260L, true)
+        val next = { worker.post { then() }; Unit }
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                val stay = stroke.continueStroke(Path().apply { moveTo(x, y2); lineTo(x, y2 - 1f) }, 0, 70L, false)
                 val ok2 = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
                     override fun onCancelled(gestureDescription: GestureDescription?) { next() }
