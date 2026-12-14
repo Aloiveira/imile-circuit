@@ -57,7 +57,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
         root.addView(buildHeader())
-        content = FrameLayout(this)
+        content = SwipeFrame()
         adapter = DeliveryAdapter()
         tabViews = listOf(buildColeta(), buildParadas(), buildBipagem(), buildResumo())
         tabViews.forEach { content.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
@@ -105,16 +105,87 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(i: Int) {
+        val old = currentTab
         currentTab = i.coerceIn(0, tabViews.size - 1)
         prefs.edit().putInt("guia", currentTab).apply()
-        tabViews.forEachIndexed { k, v -> v.visibility = if (k == currentTab) View.VISIBLE else View.GONE }
+        val animate = tabViews.isNotEmpty() && content.width > 0 && old != currentTab
+        if (animate) {
+            // a nova guia entra pelo lado para onde você foi; a antiga sai suave pelo outro
+            val dir = if (currentTab > old) 1 else -1
+            val w = content.width.toFloat()
+            val out = tabViews[old]; val inn = tabViews[currentTab]
+            tabViews.forEachIndexed { k, v -> if (k != old && k != currentTab) { v.animate().cancel(); v.visibility = View.GONE } }
+            out.animate().cancel()
+            out.animate().translationX(-dir * w * 0.22f).alpha(0f).setDuration(170)
+                .setInterpolator(android.view.animation.AccelerateInterpolator(1.2f))
+                .withEndAction { out.visibility = View.GONE; out.translationX = 0f; out.alpha = 1f }.start()
+            inn.animate().cancel()
+            if (inn.visibility != View.VISIBLE || inn.alpha == 1f && inn.translationX == 0f) { inn.translationX = dir * w * 0.22f; inn.alpha = 0f }
+            inn.visibility = View.VISIBLE
+            inn.animate().translationX(0f).alpha(1f).setDuration(240).setStartDelay(40)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        } else {
+            tabViews.forEachIndexed { k, v -> v.animate().cancel(); v.translationX = 0f; v.alpha = 1f; v.visibility = if (k == currentTab) View.VISIBLE else View.GONE }
+        }
         navItems.forEachIndexed { k, (ic, tx) ->
             val on = k == currentTab
             ic.imageTintList = android.content.res.ColorStateList.valueOf(if (on) C.primary else C.mute)
             tx.setTextColor(if (on) C.primary else C.mute)
             (ic.parent as View).background = touchable(rounded(if (on) C.soft else Color.TRANSPARENT, 16), Color.argb(30, 47, 75, 255))
+            if (on && animate) {
+                // pulinho no ícone da guia escolhida
+                ic.animate().cancel(); ic.scaleX = 0.8f; ic.scaleY = 0.8f
+                ic.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+            }
         }
         if (visibleNow) render()
+    }
+
+    /**
+     * Área das guias que entende deslizar o dedo para os lados:
+     * da direita para a esquerda vai para a próxima guia; da esquerda para a direita, volta.
+     * Rolar a lista para cima e para baixo continua igual.
+     */
+    private inner class SwipeFrame : FrameLayout(this@MainActivity) {
+        private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        private var sx = 0f; private var sy = 0f; private var dragging = false
+        private var vt: android.view.VelocityTracker? = null
+
+        override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { sx = e.x; sy = e.y; dragging = false; vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e) }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    val dx = e.x - sx; val dy = e.y - sy
+                    if (kotlin.math.abs(dx) > slop * 2 && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 2f) { dragging = true; return true }
+                }
+            }
+            return false
+        }
+
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            vt?.addMovement(e)
+            val cur = tabViews.getOrNull(currentTab) ?: return false
+            val dx = e.x - sx
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_MOVE -> if (dragging) {
+                    // a guia acompanha o dedo, com resistência quando não há guia daquele lado
+                    val edge = (dx > 0 && currentTab == 0) || (dx < 0 && currentTab == tabViews.size - 1)
+                    cur.translationX = dx * if (edge) 0.15f else 0.45f
+                    cur.alpha = 1f - kotlin.math.min(0.35f, kotlin.math.abs(dx) / width * 0.6f)
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    vt?.computeCurrentVelocity(1000); val vx = vt?.xVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    val far = kotlin.math.abs(dx) > width * 0.22f || (kotlin.math.abs(vx) > 900 && kotlin.math.abs(dx) > slop * 3)
+                    val target = when { !dragging || !far -> currentTab; dx < 0 -> currentTab + 1; else -> currentTab - 1 }
+                    dragging = false
+                    if (target != currentTab && target in tabViews.indices) selectTab(target)
+                    else cur.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                }
+            }
+            return true
+        }
     }
 
     private fun section(title: String, sub: String? = null): View = LinearLayout(this).apply {
