@@ -39,7 +39,7 @@ object Clean {
     private val DATE = Regex("^\\d{2,4}-\\d{1,2}(-\\d{1,2})?$")
     private val CEP = Regex("^\\d{5}-?\\d{3}$")
 
-    private val INTERLEAVED = Regex("^\\p{L}+\\d{3,}\\p{L}+.*$")   // letra-número-letra: "D105274SUtani", "e102T"
+    private val INTERLEAVED = Regex("^\\p{L}+\\d{5,}\\p{L}+.*$")   // letra-número comprido-letra: "D10527SUtani" (não pega "Nº1415apto")
 
     /**
      * Palavra que é lixo (marca-d'água). Só o que tem cara de marca-d'água com certeza:
