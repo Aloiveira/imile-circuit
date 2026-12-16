@@ -66,6 +66,8 @@ class ReaderService : AccessibilityService() {
         private val WATERMARK = Regex("^(D?\\d{5,}|v?\\d+\\.\\d+(\\.\\d+)?|\\d{2,4}-\\d{1,2}(-\\d{1,2})?)$", RegexOption.IGNORE_CASE)
         private val ICON = Regex("^[(\\[{].{0,2}[)\\]}]?$|^.{0,2}[)\\]}]$|^[^\\p{L}\\d]+$")   // alfinete lido como "(e)", "(2", "©"...
         private val TOTAL = Regex("Total\\s*:?\\s*(\\d{1,5})", RegexOption.IGNORE_CASE)
+        /** Tela "Todos(88)": total de ENTREGAS (cards), não de pacotes. */
+        private val CARDS_TOTAL = Regex("^Todos\\s*[(（]\\s*(\\d{1,5})\\s*[)）]$", RegexOption.IGNORE_CASE)
     }
 
     private data class TextNode(val text: String, val r: Rect)
@@ -149,8 +151,11 @@ class ReaderService : AccessibilityService() {
         if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             lastScrollAt = SystemClock.uptimeMillis()
             // teste: o app de entregas informa a posição da lista? (índices dos cards e quantos existem)
-            if (e.itemCount > 0 || e.toIndex > 0 || e.maxScrollY > 0)
+            if (e.itemCount > 0 || e.toIndex > 0 || e.maxScrollY > 0) {
                 scrollInfo = "itens ${e.fromIndex}–${e.toIndex} de ${e.itemCount} · scrollY ${e.scrollY}/${e.maxScrollY} · ${e.className}"
+                posFrom = e.fromIndex; posTo = e.toIndex; posCount = e.itemCount; posY = e.scrollY; posMaxY = e.maxScrollY
+                posAt = SystemClock.uptimeMillis()
+            }
         }
         if (!scanning && (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
             worker.removeCallbacks(passive); worker.postDelayed(passive, 500)
@@ -247,6 +252,26 @@ class ReaderService : AccessibilityService() {
      * Leitura DIRETA: blocos com "Nome (n)" seguido do endereço, em texto exato do app.
      * Aceita com quebra de linha ("Nome (1)\nRua X 10,Bairro,Cidade,Estado") ou tudo numa linha.
      */
+    /**
+     * Formato novo da tela "Todos": o card chega em pedaços — o endereço inteiro é o texto do card (que "envolve"
+     * a área toda) e o nome "Fulano (1)" vem num pedaço separado dentro dele. Junta cada nome ao endereço do card.
+     */
+    private fun paired(nodes: List<TextNode>): List<Delivery> {
+        val addrs = nodes.filter { n -> !n.text.contains('\n') && n.text.count { it == ',' } >= 3 && NAME.find(n.text) == null && !TAG.containsMatchIn(n.text) }
+        if (addrs.isEmpty()) return emptyList()
+        val out = mutableListOf<Delivery>()
+        for (n in nodes) {
+            if (n.text.contains('\n')) continue
+            val m = NAME.find(n.text) ?: continue
+            if (NOT_NAME.containsMatchIn(n.text)) continue
+            val box = addrs.filter { a -> a.r.top <= n.r.top && a.r.bottom >= n.r.bottom && a.r.left <= n.r.left + 4 && a.r.right >= n.r.left }
+                .minByOrNull { it.r.height() } ?: continue
+            val name = m.groupValues[1].trim(); val count = m.groupValues[2].toInt()
+            out += Address.split(box.text, name, count) ?: Address.loose(box.text, name, count)
+        }
+        return out.distinctBy { norm(it.name) + "|" + norm(it.raw) }
+    }
+
     private fun direct(nodes: List<TextNode>): List<Delivery> {
         val out = mutableListOf<Delivery>()
         for (n in nodes) {
@@ -318,7 +343,8 @@ class ReaderService : AccessibilityService() {
         val nodes = textNodes(root)
         lastPageSig = signature(nodes)
         TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
-        val found = direct(nodes)
+        nodes.firstNotNullOfOrNull { CARDS_TOTAL.find(it.text.trim()) }?.let { totalCards = it.groupValues[1].toInt() }
+        val found = (direct(nodes) + paired(nodes)).distinctBy { norm(it.name) + "|" + norm(it.raw) }
         val got = found.map { norm(it.name) }.toSet()
         val known = got + recentNames()
         val pendingNames = cards(nodes, null).filter { it.key !in known && norm(it.name) !in got }
@@ -338,6 +364,19 @@ class ReaderService : AccessibilityService() {
     }
 
     @Volatile private var lastPageSig = ""
+    /** Total de entregas (cards) da tela "Todos(88)". */
+    @Volatile private var totalCards: Int? = null
+    // posição da lista que o próprio app informa nos eventos de rolagem
+    @Volatile private var posFrom = -1
+    @Volatile private var posTo = -1
+    @Volatile private var posCount = 0
+    @Volatile private var posY = 0
+    @Volatile private var posMaxY = 0
+    @Volatile private var posAt = 0L
+    private var seenTo = -1
+    private var gaps = 0
+    /** Chegou ao último card, pela posição que a lista informa (quando informa). */
+    private fun atListEnd(): Boolean = (posCount > 0 && posTo >= posCount - 1) || (posMaxY > 0 && posY >= posMaxY - 2)
     /** Quando a página foi lida por foto: quanto rolar (px) para o próximo card aparecer inteiro. */
     @Volatile private var nextScrollPx: Int? = null
 
@@ -475,7 +514,7 @@ class ReaderService : AccessibilityService() {
 
     private fun dump(nodes: List<TextNode>, cards: List<Card>, read: List<String>) = buildString {
         append("PackRota diagnóstico v4\n")
-        append("cards: ${cards.size}  total: ${total ?: "?"}\n")
+        append("cards: ${cards.size}  total pacotes: ${total ?: "?"}  total entregas: ${totalCards ?: "?"}\n")
         append("TESTE fora da tela: $hiddenInfo\n")
         append("TESTE posição da lista: $scrollInfo\n")
         read.forEach { append("LIDO: ").append(it).append('\n') }
@@ -492,6 +531,8 @@ class ReaderService : AccessibilityService() {
         scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0; actionScrollWorks = false
         attempt = 1; passNew = 0
         pageRetry = 1; prevSigSet = emptySet(); recovering = false; rereads = 0; overlapFixes = 0; scanStart = SystemClock.uptimeMillis()
+        seenTo = -1; gaps = 0; posCount = 0; posMaxY = 0; posTo = -1; posFrom = -1
+        total = null; totalCards = null      // a primeira página lê de novo o total da tela atual
         synchronized(this) { recent.clear() }
         bubble?.auto = true
         say("Indo para o topo…")
@@ -504,6 +545,28 @@ class ReaderService : AccessibilityService() {
         busy = false
         startScan()
         say("Relendo do topo…")
+    }
+
+    /** Fim da leitura na tela "Todos(88)": confere pelo número de entregas. */
+    private fun finishCards(totC: Int) {
+        val ent = Store.size(this); val pac = Store.packages(this)
+        if (ent < totC && attempt < 3 && (attempt == 1 || passNew > 0)) {
+            attempt++; passNew = 0
+            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false; seenTo = -1
+            synchronized(this) { recent.clear() }
+            ui { say("Faltam ${totC - ent} — relendo (${attempt}ª tentativa)") }
+            worker.postDelayed({ goTop() }, 400)
+            return
+        }
+        val msg = when {
+            ent == totC -> "Pronto! $ent de $totC entregas ✓ · $pac pacotes"
+            ent > totC -> "Leu $ent de $totC entregas — pode ter duplicada, confira em Paradas"
+            else -> "Faltaram ${totC - ent} entregas depois de $attempt tentativas — confira"
+        }
+        val secs = (SystemClock.uptimeMillis() - scanStart) / 1000
+        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras · buracos na rolagem: $gaps · $ent de $totC entregas · $pac pacotes\n" + lastDump
+        stopScan(msg)
+        ui { bubble?.flash() }
     }
 
     private fun stopScan(msg: String?) {
@@ -557,9 +620,14 @@ class ReaderService : AccessibilityService() {
             if (!scanning) return@capture
             scanNew += n; passNew += n
             val pac = Store.packages(this)
-            val tot = total
+            val tot = total; val totC = totalCards
             val tent = if (attempt > 1) " (${attempt}ª tentativa)" else ""
-            ui { say(tot?.let { "Lendo… $pac de $it pacotes$tent" } ?: "Lendo… $pac pacotes") }
+            val ent = Store.size(this)
+            ui { say(when {
+                tot != null -> "Lendo… $pac de $tot pacotes$tent"
+                totC != null -> "Lendo… $ent de $totC entregas$tent"
+                else -> "Lendo… $pac pacotes"
+            }) }
             // 1) a tela ainda estava mudando? lê a mesma página de novo antes de rolar
             val sigNow = lastPageSig
             if (pageRetry > 0 && signatureNow() != sigNow) { pageRetry--; rereads++; worker.postDelayed({ readPage() }, 120); return@capture }
@@ -572,6 +640,12 @@ class ReaderService : AccessibilityService() {
             if (sig == lastSig) sameCount++ else sameCount = 0
             lastSig = sig
             if (sameCount >= 2 || steps > 800) { finish(); return@capture }
+            // posição informada pela lista: confere buraco entre páginas e para no último card
+            if (posCount > 0 && posTo >= 0) {
+                if (seenTo >= 0 && posFrom > seenTo + 1) gaps++
+                seenTo = maxOf(seenTo, posTo)
+                if (steps > 1 && atListEnd() && SystemClock.uptimeMillis() - posAt < 3000) { finish(); return@capture }
+            }
 
             val root = rootInActiveWindow
             if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return@capture }
@@ -596,6 +670,8 @@ class ReaderService : AccessibilityService() {
     }
 
     private fun finish() {
+        val totC = totalCards
+        if (total == null && totC != null) { finishCards(totC); return }
         val pac = Store.packages(this)
         val tot = total
         // faltou pacote: relê do topo (só entra o que é novo), até 3 tentativas; para se uma tentativa não achar nada
@@ -736,9 +812,12 @@ class ReaderService : AccessibilityService() {
     private var snapping = false
 
     private fun updateCount() {
-        val n = Store.packages(this)
-        countView?.text = n.toString()
-        countSub?.text = total?.let { "de $it" } ?: "pacotes"
+        val totC = totalCards
+        if (total == null && totC != null) {
+            countView?.text = Store.size(this).toString(); countSub?.text = "de $totC"
+        } else {
+            countView?.text = Store.packages(this).toString(); countSub?.text = total?.let { "de $it" } ?: "pacotes"
+        }
     }
 
     /**
