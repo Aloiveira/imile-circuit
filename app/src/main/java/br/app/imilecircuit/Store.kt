@@ -110,7 +110,7 @@ object Store {
                 items += Delivery(
                     o.optString("name"), o.optString("street"), o.optString("number"), o.optString("comp"),
                     o.optString("district"), o.optString("city"), o.optString("state"), o.optInt("count", 1), o.optString("raw"),
-                    o.optBoolean("partial", false)
+                    o.optBoolean("partial", false), o.optBoolean("ocr", false)
                 )
             }
         }
@@ -123,7 +123,7 @@ object Store {
         items.forEach {
             a.put(JSONObject().put("name", it.name).put("street", it.street).put("number", it.number)
                 .put("comp", it.complement).put("district", it.district).put("city", it.city)
-                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial))
+                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial).put("ocr", it.ocr))
         }
         val data = runCatching { Vault.encrypt(a.toString()) }.getOrElse { a.toString() }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", data).apply()

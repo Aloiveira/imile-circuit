@@ -219,6 +219,13 @@ class MainActivity : Activity() {
     private fun openGuide() = startActivity(Intent(this, GuideActivity::class.java))
     override fun onPause() { visibleNow = false; super.onPause() }
 
+    // memória que sobrevive à desinstalação: grava a cópia ao sair do app (só se mudou)
+    override fun onStop() {
+        super.onStop()
+        val app = applicationContext
+        worker.execute { runCatching { Persist.save(app) } }
+    }
+
     // ---------------- cabeçalho ----------------
     private lateinit var headerSub: TextView
     private lateinit var statusChip: View
@@ -417,6 +424,12 @@ class MainActivity : Activity() {
         chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; render() } }
         chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; render() } }
         chips.addView(chipAll); chips.addView(chipReview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        chips.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        chips.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_search); imageTintList = android.content.res.ColorStateList.valueOf(C.primary)
+            setPadding(dp(9), dp(9), dp(9), dp(9)); contentDescription = "Pesquisar parada"
+            background = touchable(rounded(C.soft, 99), Color.argb(40, 47, 75, 255)); setOnClickListener { searchStops() }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
         head.addView(chips)
         suggestBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         head.addView(suggestBox)
@@ -433,6 +446,18 @@ class MainActivity : Activity() {
             addFooterView(paradasEmpty, null, false)
             this.adapter = this@MainActivity.adapter
         }
+    }
+
+    /** Lupa: procura em TODAS as paradas (rua, número, bairro, nome do cliente, complemento) e abre as opções. */
+    private fun searchStops() {
+        if (stops.isEmpty()) { Toast.makeText(this, "Nenhuma parada ainda", Toast.LENGTH_SHORT).show(); return }
+        sheet("Pesquisar paradas", "Digite rua, número, bairro ou nome do cliente", stops.map { st ->
+            val no = stopNo[st] ?: 0
+            val who = st.clients.joinToString(", ") { it.first.name }
+            SheetItem("$no · ${st.title}", listOf(st.district, who, "${st.packages} pac.").filter { it.isNotBlank() }.joinToString(" · ") +
+                (st.review?.let { "  ⚠" } ?: "") + " " + st.clients.joinToString(" ") { it.second.comp },
+                iconRes = R.drawable.ic_pin, tint = if (st.review != null) Color.parseColor("#F59E0B") else C.primary) { stopActions(st) }
+        }, searchable = true)
     }
 
     // ---------------- guia BIPAGEM ----------------
@@ -843,12 +868,41 @@ class MainActivity : Activity() {
             SheetItem("Ruas conhecidas", "${m.streets} ruas aprendidas pelo app", iconRes = R.drawable.ic_pin, tint = C.primary) { showStreets() },
             SheetItem("Correções", "${m.corrections} endereços que você corrigiu", iconRes = R.drawable.ic_check, tint = C.orange) { showCorrections() },
             SheetItem("Junções", "${m.merges} paradas que você juntou", iconRes = R.drawable.ic_list, tint = C.ok) { showMerges() },
+            SheetItem("Salvar cópia agora", savedLine(), iconRes = R.drawable.ic_download, tint = C.primary) {
+                worker.execute {
+                    val ok = runCatching { Persist.save(applicationContext, force = true) }.getOrDefault(false)
+                    ui.post { Toast.makeText(this, if (ok) "Cópia salva em Download/PackRota ✓" else "Nada para salvar ainda", Toast.LENGTH_LONG).show() }
+                }
+            },
+            SheetItem("Restaurar de um arquivo", "Escolha packrota-memoria.json (Download/PackRota)", iconRes = R.drawable.ic_refresh, tint = C.primary) { pickRestore() },
             SheetItem("Apagar memória", "Esquece ruas, correções e junções", iconRes = R.drawable.ic_delete, tint = C.danger, titleColor = C.danger) {
                 AlertDialog.Builder(this).setTitle("Apagar memória da região?")
                     .setMessage("O app esquece ruas aprendidas, correções e junções feitas à mão.")
                     .setPositiveButton("Apagar") { _, _ -> Memory.clear(this); refresh() }.setNegativeButton("Cancelar", null).show()
             }
         ))
+    }
+
+    private val REQ_RESTORE = 42
+    private fun savedLine(): String {
+        val t = prefs.getLong("persist_em", 0L)
+        return if (t == 0L) "Fica em Download/PackRota e volta mesmo se desinstalar o app"
+        else "Última cópia: " + SimpleDateFormat("dd/MM 'às' HH:mm", Locale("pt", "BR")).format(Date(t)) + " · Download/PackRota"
+    }
+    private fun pickRestore() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        runCatching { i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI) }
+        startActivityForResult(i, REQ_RESTORE)
+    }
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode == REQ_RESTORE && resultCode == RESULT_OK && uri != null) {
+            worker.execute {
+                val msg = runCatching { Persist.load(applicationContext, uri); "Memória restaurada ✓" }.getOrElse { "Não deu para restaurar: " + (it.message ?: "arquivo inválido") }
+                ui.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); refresh() }
+            }
+        }
     }
 
     private fun showStreets() {
@@ -999,6 +1053,22 @@ class MainActivity : Activity() {
             addView(label(if (items.isEmpty()) "Pronto para a rota de hoje? Abra o app de entregas e toque na bolha do PackRota."
                 else "Sua lista de hoje: $pac pacotes em ${stops.size} paradas.", 14.5f, C.ink).apply { setLineSpacing(0f, 1.2f) })
         })
+        // reinstalou? oferece trazer a memória de volta
+        if (!prefs.getBoolean("restaurado", false) && !prefs.getBoolean("restaurar_dispensado", false) && !Persist.hasMemory(this)) {
+            hallTop.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = softCard(18, 6); setPadding(dp(20), dp(18), dp(20), dp(18))
+                addView(label("Já usou o PackRota antes?", 15f, C.ink, true))
+                addView(label("Traga de volta ruas, correções, junções e ganhos salvos em Download/PackRota.", 13f, C.mute).apply { setPadding(0, dp(4), 0, dp(10)) })
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(label("Restaurar memória", 14f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER; setPadding(dp(14), dp(10), dp(14), dp(10)); background = rounded(C.primary, 12); setOnClickListener { pickRestore() }
+                })
+                row.addView(label("Agora não", 14f, C.mute, true).apply {
+                    setPadding(dp(14), dp(10), dp(14), dp(10)); setOnClickListener { prefs.edit().putBoolean("restaurar_dispensado", true).apply(); renderHall() }
+                })
+                addView(row)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+        }
         if (items.isNotEmpty()) {
             hallShortcuts.addView(section("Atalhos"))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

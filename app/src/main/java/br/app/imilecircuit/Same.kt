@@ -81,6 +81,12 @@ object Same {
             val part = if (a.partial) a else b
             return full.copy(count = if (b.count > 0) b.count else a.count, name = if (part.name.length > full.name.length) part.name else full.name)
         }
+        // leitura direta (texto da tela) vence a leitura por foto, que pode trazer marca-d'água
+        if (a.ocr != b.ocr) {
+            val direct = if (a.ocr) b else a
+            val photo = if (a.ocr) a else b
+            return direct.copy(count = if (b.count > 0) b.count else a.count).also { photo.name }
+        }
         val (best, other) = if (b.raw.length > a.raw.length) b to a else a to b
         fun pick(x: String, y: String) = if (x.isBlank()) y else x
         return best.copy(

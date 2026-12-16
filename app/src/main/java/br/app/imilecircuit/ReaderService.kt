@@ -373,7 +373,7 @@ class ReaderService : AccessibilityService() {
                 val oLines = lines.mapNotNull { l -> l.boundingBox?.let { OLine(l.text, toScreen(it)) } }
                 val words = lines.flatMap { l ->
                     l.elements.mapNotNull { e -> e.boundingBox?.let { b -> Word(e.text, toScreen(b)) } }
-                }.filterNot { WATERMARK.matches(it.text.trim(',', '.')) }
+                }.filterNot { WATERMARK.matches(it.text.trim(',', '.')) || Clean.junk(it.text) }
                 val found = mutableListOf<Delivery>()
                 val read = mutableListOf<String>()
                 var firstUnread: Card? = null
@@ -386,11 +386,11 @@ class ReaderService : AccessibilityService() {
                     } else c.box
                     val addr = addressIn(box, words)
                     read += "${c.name} (${c.count}) -> $addr" + if (anchor == null) "  [sem âncora]" else ""
-                    val d = Address.split(addr, c.name, c.count)
+                    val d = Address.split(addr, c.name, c.count)?.copy(ocr = true)
                     if (d != null) { found += d; rememberName(c) }
                     else if (c.complete && anchor != null && addr.any { it.isDigit() } && addr.count { it.isLetter() } >= 8) {
                         // card achado e inteiro, mas o fim do endereço não deu para ler: guarda para conferir
-                        found += Address.loose(addr, c.name, c.count); rememberName(c)
+                        found += Address.loose(addr, c.name, c.count).copy(ocr = true); rememberName(c)
                         read[read.size - 1] = read.last() + "  [parcial: conferir]"
                     }
                     else if (firstUnread == null || c.nameTop < firstUnread!!.nameTop) firstUnread = c

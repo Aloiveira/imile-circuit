@@ -14,7 +14,9 @@ data class Delivery(
     val count: Int,
     val raw: String,
     /** true = o endereço não foi lido inteiro (fica marcado para conferir; nunca é descartado). */
-    val partial: Boolean = false
+    val partial: Boolean = false,
+    /** true = endereço lido por foto (pode ter erro de leitura); números estranhos vão para revisão. */
+    val ocr: Boolean = false
 ) {
     val line1: String
         get() = buildString {
@@ -27,6 +29,36 @@ data class Delivery(
 fun norm(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
         .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+/**
+ * Limpeza da leitura por foto: tira pedaços da marca-d'água do app de entregas
+ * ("D21052744401", "v2.3.33", "2026-12-14" e variações lidas errado como "01Q5", "D105274SUtani").
+ */
+object Clean {
+    private val VERSION = Regex("^(v\\d+[.,]\\d+([.,]\\d+)?|\\d+[.,]\\d+[.,]\\d+)$", RegexOption.IGNORE_CASE)
+    private val DATE = Regex("^\\d{2,4}-\\d{1,2}(-\\d{1,2})?$")
+    private val CEP = Regex("^\\d{5}-?\\d{3}$")
+
+    /** Palavra que é lixo em qualquer parte do endereço. */
+    fun junk(w: String): Boolean {
+        val t = w.trim(',', '.', ';', ':', '(', ')')
+        if (t.isEmpty()) return false
+        if (VERSION.matches(t) || DATE.matches(t)) return true
+        val d = t.count { it.isDigit() }; val l = t.count { it.isLetter() }
+        if (d >= 6 && !CEP.matches(t)) return true          // número comprido = id da marca-d'água
+        if (d >= 3 && l >= 2) return true                    // "D105274SUtani", "e102T", "A0QO1"
+        if (d >= 2 && l >= 1 && t.first().isDigit() && t.last().isLetter() && d >= 2 && l >= 2) return true  // "01Q5x"
+        return false
+    }
+
+    /** Rua/número/complemento: só tira o que é lixo com certeza. */
+    fun first(s: String): String = s.split(' ').filterNot { junk(it) }.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+
+    /** Bairro e cidade não têm números: tira tudo que tiver dígito e separa palavras grudadas ("PauloSão"). */
+    fun place(s: String): String = s.replace(Regex("(?<=\\p{Ll})(?=\\p{Lu})"), " ")
+        .split(' ').filterNot { w -> w.any { it.isDigit() } || junk(w) }
+        .joinToString(" ").replace(Regex("\\s+"), " ").trim(' ', '.', '-')
+}
 
 /** Separa "Rua X 342 casa 15,Bairro,Cidade,Estado" em campos. */
 object Address {
@@ -76,10 +108,10 @@ object Address {
         rest.removeAt(rest.size - 1)
         if (rest.size < 2) return null
         // bairro e cidade não têm números: número solto ali é pedaço da marca-d'água
-        val clean = { t: String -> t.split(' ').filterNot { w -> w.length >= 2 && w.all { it.isDigit() } }.joinToString(" ").trim() }
+        val clean = { t: String -> Clean.place(t) }
         val city = clean(rest.removeAt(rest.size - 1))
         val district = if (rest.size >= 2) clean(rest.removeAt(rest.size - 1)) else ""
-        val first = rest.joinToString(", ")
+        val first = Clean.first(rest.joinToString(", "))
         val m = numberSplit.find(first)
         val street = (m?.groupValues?.get(1) ?: first).trim(' ', ',')
         val number = m?.groupValues?.get(2)?.uppercase()?.let { if (it.startsWith("S")) "S/N" else it } ?: ""

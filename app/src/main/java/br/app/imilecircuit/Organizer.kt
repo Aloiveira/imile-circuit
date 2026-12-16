@@ -35,6 +35,9 @@ object Organizer {
 
     private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
+    private val NOT_DISTRICT = setOf("rua", "r", "avenida", "av", "estrada", "travessa", "casa", "apto", "ap", "apartamento", "bloco", "bl",
+        "caso", "atenda", "jogar", "portao", "fundos", "frente", "entregar", "deixar", "por", "cima", "lote", "quadra")
+
     private val TYPES = mapOf(
         "r" to "Rua", "rua" to "Rua", "av" to "Avenida", "avenida" to "Avenida", "est" to "Estrada", "estr" to "Estrada",
         "estrada" to "Estrada", "tv" to "Travessa", "trav" to "Travessa", "travessa" to "Travessa", "al" to "Alameda",
@@ -122,9 +125,11 @@ object Organizer {
         val parts = raw.split(Regex("\\s*,\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
         val useParts = fixed != null
         val state = (if (useParts) "" else d.state).ifBlank { parts.lastOrNull() ?: "" }
-        val city = (if (useParts) "" else d.city).ifBlank { parts.getOrNull(parts.size - 2) ?: "" }
-        val district = (if (useParts) "" else d.district).ifBlank { if (parts.size >= 4) parts[parts.size - 3] else "" }
-        val first = if (parts.size >= 4) parts.dropLast(3).joinToString(" ") else parts.take(maxOf(1, parts.size - 2)).joinToString(" ")
+        // marca-d'água lida junto (leitura por foto): bairro e cidade não têm números
+        val city = Clean.place((if (useParts) "" else d.city).ifBlank { parts.getOrNull(parts.size - 2) ?: "" })
+        val district = Clean.place((if (useParts) "" else d.district).ifBlank { if (parts.size >= 4) parts[parts.size - 3] else "" })
+        val first0 = if (parts.size >= 4) parts.dropLast(3).joinToString(" ") else parts.take(maxOf(1, parts.size - 2)).joinToString(" ")
+        val first = if (useParts) first0 else Clean.first(first0)
 
         val toks = first.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
         val street = mutableListOf<String>()
@@ -196,7 +201,11 @@ object Organizer {
         return Same.ratio(x, y) >= 0.88
     }
 
-    private fun sameCity(a: Norm, b: Norm) = a.city.isBlank() || b.city.isBlank() || plain(a.city) == plain(b.city)
+    // rua + número é o que importa; cidade só separa quando as duas estão limpas e são bem diferentes
+    private fun sameCity(a: Norm, b: Norm): Boolean {
+        val x = plain(a.city).filter { it.isLetter() }; val y = plain(b.city).filter { it.isLetter() }
+        return x.length < 4 || y.length < 4 || x == y || Same.ratio(x, y) >= 0.75
+    }
 
     fun stops(ctx: Context, list: List<Delivery>): List<Stop> {
         val prefs = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
@@ -239,6 +248,19 @@ object Organizer {
             }
         }
 
+        // bairro confiável: sem lixo, sem cara de rua/observação, e que se repete na lista (ou já é conhecido)
+        val districtCount = norms.groupingBy { plain(it.district).trim() }.eachCount()
+        val known = districtMerges(ctx).flatMap { listOf(plain(it.first), plain(it.second)) }.toSet()
+        fun trusted(d: String): String {
+            val k = plain(d).trim(); if (k.isEmpty()) return ""
+            val w = k.split(' ').filter { it.isNotEmpty() }
+            if (w.size > 5 || w.any { it in NOT_DISTRICT } || d.any { it.isDigit() }) return ""
+            return if ((districtCount[k] ?: 0) >= 2 || k in known) d else ""
+        }
+        // cidade e estado: os mais comuns da lista (a maioria vem certa da leitura direta)
+        val cityMain = norms.map { it.city }.filter { it.length >= 3 }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ""
+        val stateMain = norms.map { it.state }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: ""
+
         val groups = norms.indices.groupBy { find(it) }.values
         return groups.map { idx ->
             val clients = idx.map { list[it] to norms[it] }
@@ -247,7 +269,10 @@ object Organizer {
                 .groupBy { it.second.number }.maxByOrNull { (_, v) -> v.sumOf { it.first.count.coerceAtLeast(1) } }?.key ?: ""
             val rep = clients.firstOrNull { it.second.number == number }?.second ?: clients[0].second
             val ok = clients.all { clientKey(it.first) in reviewed }
-            Stop(rep.street, number, rep.district, rep.city, rep.state, clients, if (ok) null else review(clients, rep, number))
+            val dist = clients.map { trusted(it.second.district) }.firstOrNull { it.isNotEmpty() } ?: ""
+            val city = rep.city.takeIf { it.isNotBlank() && Same.ratio(plain(it).filter(Char::isLetter), plain(cityMain).filter(Char::isLetter)) >= 0.75 } ?: cityMain.ifBlank { rep.city }
+            val uf = stateMain.ifBlank { rep.state }
+            Stop(rep.street, number, dist, city, uf, clients, if (ok) null else review(clients, rep, number))
         }.sortedWith(compareBy({ plain(it.district) }, { plain(it.street) }, { it.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }))
     }
 
@@ -258,6 +283,7 @@ object Organizer {
         return when {
             clients.any { it.first.partial } -> "Endereço não lido por inteiro — confira"
             clients.any { it.second.suggest.isNotEmpty() } -> "Número antes do nome da rua — confira a sugestão"
+            clients.any { (d, n) -> d.ocr && suspiciousNumber(n.number) } -> "Número lido por foto pode estar errado — confira"
             number.isEmpty() -> "Sem número da casa — confira"
             numbers.size > 1 -> "Juntado por condomínio (nº ${numbers.joinToString(" e ")})"
             plain(rep.street.substringBefore(' ')) !in TYPE_NAMES -> "Confira o tipo da rua (Rua, Avenida…)"
@@ -287,8 +313,15 @@ object Organizer {
      *  - mesma rua e número quase igual (provável erro de leitura: 162 x 152).
      * Você confirma "Juntar" ou "Não"; a resposta fica guardada.
      */
+    /** Número que costuma sair de erro de leitura por foto: 1 dígito, começa com 0, ou comprido demais. */
+    private fun suspiciousNumber(n: String): Boolean {
+        val d = n.filter(Char::isDigit)
+        return n.isNotEmpty() && n != "S/N" && (d.length <= 1 || d.startsWith("0") || d.length >= 5)
+    }
+
     fun suggestions(ctx: Context, stops: List<Stop>): List<Suggestion> {
         val rejected = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).getStringSet("nao_juntar", emptySet())!!
+        val separated = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).getStringSet("separar", emptySet())!!
         val out = mutableListOf<Pair<Suggestion, Double>>()
         val keyed = stops.map { st -> st to st.clients.first().second }
         // só pares com chance: mesmo número (regra 1) ou rua começando igual (regra 2)
@@ -309,12 +342,24 @@ object Organizer {
             when {
                 sa.number.isNotEmpty() && sa.number == sb.number && (streetR in 0.6..0.879 || containsStreet) && streetR < 0.88 ->
                     out += Suggestion(sa, sb, "Mesmo número, rua escrita diferente") to streetR
+                // mesma rua e mesmo número que não juntaram sozinhos (descrição/bairro diferentes)
+                streetR >= 0.88 && sa.number.isNotEmpty() && sa.number.equals(sb.number, true) && (sa.places + sb.places).none { it in separated } ->
+                    out += Suggestion(sa, sb, "Mesma rua e mesmo número, descrição diferente") to 1.2
+                // "10" e "10D", "60" e "60B": mesmo número com letra
+                streetR >= 0.88 && sa.number.isNotEmpty() && sb.number.isNotEmpty() && !sa.number.equals(sb.number, true) &&
+                    sa.number.filter(Char::isDigit) == sb.number.filter(Char::isDigit) ->
+                    out += Suggestion(sa, sb, "Mesmo número, com letra diferente") to 1.1
                 streetR >= 0.88 && sa.number.isNotEmpty() && sb.number.isNotEmpty() && sa.number != sb.number &&
                     sa.number.length == sb.number.length && Same.ratio(sa.number, sb.number) >= 0.66 ->
                     out += Suggestion(sa, sb, "Mesma rua, número quase igual (pode ser erro de leitura)") to streetR - 0.1
+                // leitura por foto que perdeu dígitos: "2" e "124", "33" e "333"
+                streetR >= 0.88 && sa.number.isNotEmpty() && sb.number.isNotEmpty() && sa.number != sb.number &&
+                    (sa.clients + sb.clients).any { it.first.ocr } &&
+                    (sa.number.endsWith(sb.number) || sb.number.endsWith(sa.number) || sa.number.startsWith(sb.number) || sb.number.startsWith(sa.number)) ->
+                    out += Suggestion(sa, sb, "Número parecido, um deles lido por foto — pode ser o mesmo") to streetR - 0.2
             }
         }
-        return out.sortedByDescending { it.second }.map { it.first }.take(8)
+        return out.sortedByDescending { it.second }.map { it.first }.take(20)
     }
 
     private fun pairKey(a: Stop, b: Stop) = listOf(a.places.minOrNull() ?: "", b.places.minOrNull() ?: "").sorted().joinToString("§")
