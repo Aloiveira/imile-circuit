@@ -39,20 +39,30 @@ object Clean {
     private val DATE = Regex("^\\d{2,4}-\\d{1,2}(-\\d{1,2})?$")
     private val CEP = Regex("^\\d{5}-?\\d{3}$")
 
-    /** Palavra que é lixo em qualquer parte do endereço. */
+    private val INTERLEAVED = Regex("^\\p{L}+\\d{3,}\\p{L}+.*$")   // letra-número-letra: "D105274SUtani", "e102T"
+
+    /**
+     * Palavra que é lixo (marca-d'água). Só o que tem cara de marca-d'água com certeza:
+     * versão, data, número comprido (6+ dígitos, fora CEP) ou letras-números-letras grudados.
+     * Número grudado em palavra ("342casa", "1666BL", "AP91") NÃO é lixo: vira "342 casa".
+     */
     fun junk(w: String): Boolean {
         val t = w.trim(',', '.', ';', ':', '(', ')')
         if (t.isEmpty()) return false
         if (VERSION.matches(t) || DATE.matches(t)) return true
-        val d = t.count { it.isDigit() }; val l = t.count { it.isLetter() }
-        if (d >= 6 && !CEP.matches(t)) return true          // número comprido = id da marca-d'água
-        if (d >= 3 && l >= 2) return true                    // "D105274SUtani", "e102T", "A0QO1"
-        if (d >= 2 && l >= 1 && t.first().isDigit() && t.last().isLetter() && d >= 2 && l >= 2) return true  // "01Q5x"
-        return false
+        val d = t.count { it.isDigit() }
+        if (d >= 6 && !CEP.matches(t)) return true
+        return INTERLEAVED.matches(t)
     }
 
-    /** Rua/número/complemento: só tira o que é lixo com certeza. */
-    fun first(s: String): String = s.split(' ').filterNot { junk(it) }.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+    /** Separa número grudado em palavra: "342casa" -> "342 casa", "casa15" -> "casa 15" (não mexe em "60b", "F23"). */
+    fun unglue(s: String): String = s
+        .replace(Regex("(\\d)(\\p{L}{2,})"), "$1 $2")
+        .replace(Regex("(\\p{L}{2,})(\\d)"), "$1 $2")
+
+    /** Rua/número/complemento: tira só a marca-d'água e separa o que veio grudado. */
+    fun first(s: String): String = unglue(s.split(' ').filterNot { junk(it) }.joinToString(" "))
+        .replace(Regex("\\s+"), " ").trim()
 
     /** Bairro e cidade não têm números: tira tudo que tiver dígito e separa palavras grudadas ("PauloSão"). */
     fun place(s: String): String = s.replace(Regex("(?<=\\p{Ll})(?=\\p{Lu})"), " ")

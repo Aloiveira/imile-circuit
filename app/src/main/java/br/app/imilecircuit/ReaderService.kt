@@ -146,7 +146,12 @@ class ReaderService : AccessibilityService() {
         val target = deliveryPkg ?: return
         if (pkg != target) return
         if (overlay == null) { main.removeCallbacks(visibility); main.postDelayed(visibility, 150) }
-        if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) lastScrollAt = SystemClock.uptimeMillis()
+        if (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            lastScrollAt = SystemClock.uptimeMillis()
+            // teste: o app de entregas informa a posição da lista? (índices dos cards e quantos existem)
+            if (e.itemCount > 0 || e.toIndex > 0 || e.maxScrollY > 0)
+                scrollInfo = "itens ${e.fromIndex}–${e.toIndex} de ${e.itemCount} · scrollY ${e.scrollY}/${e.maxScrollY} · ${e.className}"
+        }
         if (!scanning && (e.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED || e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
             worker.removeCallbacks(passive); worker.postDelayed(passive, 500)
         }
@@ -214,8 +219,14 @@ class ReaderService : AccessibilityService() {
     private fun textNodes(root: AccessibilityNodeInfo): List<TextNode> {
         val out = mutableListOf<TextNode>()
         val seen = HashSet<String>()
+        var hidden = 0; val hiddenEx = mutableListOf<String>()
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || depth > 40) return
+            if (!n.isVisibleToUser) {
+                // teste: cards fora da tela continuam na árvore? (só conta, não lê)
+                val t = (n.text ?: n.contentDescription)?.toString()?.replace(BIDI, "")?.trim().orEmpty()
+                if (t.isNotEmpty() && NAME.containsMatchIn(t.substringBefore('\n'))) { hidden++; if (hiddenEx.size < 3) hiddenEx += t.replace('\n', '⏎').take(70) }
+            }
             if (n.isVisibleToUser) {
                 val t = (n.text ?: n.contentDescription)?.toString()?.replace(BIDI, "")?.trim().orEmpty()
                 if (t.isNotEmpty()) {
@@ -226,8 +237,11 @@ class ReaderService : AccessibilityService() {
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         walk(root, 0)
+        hiddenInfo = "$hidden cards" + if (hiddenEx.isNotEmpty()) " (ex.: ${hiddenEx.joinToString(" | ")})" else ""
         return out
     }
+    @Volatile private var hiddenInfo = "?"
+    @Volatile private var scrollInfo = "nenhum evento com posição"
 
     /**
      * Leitura DIRETA: blocos com "Nome (n)" seguido do endereço, em texto exato do app.
@@ -460,8 +474,10 @@ class ReaderService : AccessibilityService() {
     }
 
     private fun dump(nodes: List<TextNode>, cards: List<Card>, read: List<String>) = buildString {
-        append("PackRota diagnóstico v3\n")
+        append("PackRota diagnóstico v4\n")
         append("cards: ${cards.size}  total: ${total ?: "?"}\n")
+        append("TESTE fora da tela: $hiddenInfo\n")
+        append("TESTE posição da lista: $scrollInfo\n")
         read.forEach { append("LIDO: ").append(it).append('\n') }
         nodes.filterNot { n -> n.text.split(' ', '\n').all { WATERMARK.matches(it) } }
             .forEach { append("[${it.r.left},${it.r.top},${it.r.bottom}] ${it.text.replace('\n', '⏎')}\n") }
@@ -542,24 +558,14 @@ class ReaderService : AccessibilityService() {
             scanNew += n; passNew += n
             val pac = Store.packages(this)
             val tot = total
-            if (tot != null && pac == tot && attempt == 1 && steps > 0) { finish(); return@capture }     // bateu o total: para na hora
             val tent = if (attempt > 1) " (${attempt}ª tentativa)" else ""
             ui { say(tot?.let { "Lendo… $pac de $it pacotes$tent" } ?: "Lendo… $pac pacotes") }
             // 1) a tela ainda estava mudando? lê a mesma página de novo antes de rolar
             val sigNow = lastPageSig
             if (pageRetry > 0 && signatureNow() != sigNow) { pageRetry--; rereads++; worker.postDelayed({ readPage() }, 120); return@capture }
             pageRetry = 1
-            // 2) a rolagem pulou cards? (nenhum nome da página anterior aparece) -> volta um pouco e lê o trecho
-            val sigSet = sigNow.split('|').filter { it.isNotEmpty() }.toSet()
-            val prev = prevSigSet; prevSigSet = sigSet
-            if (!recovering && prev.isNotEmpty() && sigSet.isNotEmpty() && prev.intersect(sigSet).isEmpty()) {
-                val r0 = rootInActiveWindow; val lr = r0?.let { if (inTarget(it)) listRect(it) else null }
-                if (lr != null) {
-                    recovering = true; overlapFixes++
-                    swipeBack(lr, (lr.height() * 0.45f).toInt()) { settle { readPage() } }
-                    return@capture
-                }
-            }
+            // (a volta automática "pulou cards?" saiu: dava alarme falso com card meio cortado e podia acionar o "puxar para atualizar")
+            prevSigSet = sigNow.split('|').filter { it.isNotEmpty() }.toSet()
             recovering = false
             steps++
             val sig = lastPageSig
