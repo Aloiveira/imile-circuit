@@ -344,6 +344,7 @@ class ReaderService : AccessibilityService() {
         lastPageSig = signature(nodes)
         TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
         nodes.firstNotNullOfOrNull { CARDS_TOTAL.find(it.text.trim()) }?.let { totalCards = it.groupValues[1].toInt() }
+        readDayTotal(nodes)
         val found = (direct(nodes) + paired(nodes)).distinctBy { norm(it.name) + "|" + norm(it.raw) }
         val got = found.map { norm(it.name) }.toSet()
         val known = got + recentNames()
@@ -364,6 +365,26 @@ class ReaderService : AccessibilityService() {
     }
 
     @Volatile private var lastPageSig = ""
+    /**
+     * Total de PACOTES do dia, da tela inicial do app de entregas ("Tarefas de Hoje  65").
+     * Fica guardado com a data: vale o dia todo, mesmo se o serviço reiniciar.
+     */
+    private fun dayTotal(): Int? {
+        val v = getSharedPreferences("config", MODE_PRIVATE).getString("tarefas_hoje", "") ?: ""
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        return if (v.startsWith("$today|")) v.substringAfter('|').toIntOrNull() else null
+    }
+    private fun readDayTotal(nodes: List<TextNode>) {
+        val label = nodes.firstOrNull { norm(it.text).startsWith("tarefas de hoje") } ?: return
+        // o número fica na mesma linha, à direita (ou no mesmo texto: "Tarefas de Hoje 65")
+        val inline = Regex("(\\d{1,5})\\s*$").find(label.text.substringBefore('\n'))?.groupValues?.get(1)?.toIntOrNull()
+        val n = inline ?: nodes.filter { it !== label && it.text.trim().matches(Regex("\\d{1,5}")) &&
+                kotlin.math.abs(it.r.centerY() - label.r.centerY()) < label.r.height().coerceAtLeast(60) && it.r.left > label.r.left }
+            .minByOrNull { it.r.left }?.text?.trim()?.toIntOrNull() ?: return
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        getSharedPreferences("config", MODE_PRIVATE).edit().putString("tarefas_hoje", "$today|$n").apply()
+    }
+
     /** Total de entregas (cards) da tela "Todos(88)". */
     @Volatile private var totalCards: Int? = null
     // posição da lista que o próprio app informa nos eventos de rolagem
@@ -514,7 +535,7 @@ class ReaderService : AccessibilityService() {
 
     private fun dump(nodes: List<TextNode>, cards: List<Card>, read: List<String>) = buildString {
         append("PackRota diagnóstico v4\n")
-        append("cards: ${cards.size}  total pacotes: ${total ?: "?"}  total entregas: ${totalCards ?: "?"}\n")
+        append("cards: ${cards.size}  total pacotes: ${total ?: "?"}  total entregas: ${totalCards ?: "?"}  Tarefas de Hoje: ${dayTotal() ?: "?"}\n")
         append("TESTE fora da tela: $hiddenInfo\n")
         append("TESTE posição da lista: $scrollInfo\n")
         read.forEach { append("LIDO: ").append(it).append('\n') }
@@ -545,6 +566,29 @@ class ReaderService : AccessibilityService() {
         busy = false
         startScan()
         say("Relendo do topo…")
+    }
+
+    /** Fim da leitura com o total de pacotes de "Tarefas de Hoje" (e o Todos(59) como segunda conferência). */
+    private fun finishDay(day: Int, totC: Int?) {
+        val pac = Store.packages(this); val ent = Store.size(this)
+        val missing = pac < day || (totC != null && ent < totC)
+        if (missing && attempt < 3 && (attempt == 1 || passNew > 0)) {
+            attempt++; passNew = 0
+            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false; seenTo = -1
+            synchronized(this) { recent.clear() }
+            ui { say("Faltam ${maxOf(day - pac, (totC ?: 0) - ent)} — relendo (${attempt}ª tentativa)") }
+            worker.postDelayed({ goTop() }, 400)
+            return
+        }
+        val msg = when {
+            pac == day -> "Pronto! $pac de $day pacotes ✓ · $ent entregas"
+            pac > day -> "Leu $pac de $day pacotes — pode ter duplicada, confira em Paradas"
+            else -> "Faltaram ${day - pac} pacotes depois de $attempt tentativas — confira"
+        }
+        val secs = (SystemClock.uptimeMillis() - scanStart) / 1000
+        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras · buracos na rolagem: $gaps · $pac de $day pacotes (Tarefas de Hoje) · $ent de ${totC ?: "?"} entregas\n" + lastDump
+        stopScan(msg)
+        ui { bubble?.flash() }
     }
 
     /** Fim da leitura na tela "Todos(88)": confere pelo número de entregas. */
@@ -623,7 +667,9 @@ class ReaderService : AccessibilityService() {
             val tot = total; val totC = totalCards
             val tent = if (attempt > 1) " (${attempt}ª tentativa)" else ""
             val ent = Store.size(this)
+            val day = dayTotal()
             ui { say(when {
+                day != null -> "Lendo… $pac de $day pacotes$tent"
                 tot != null -> "Lendo… $pac de $tot pacotes$tent"
                 totC != null -> "Lendo… $ent de $totC entregas$tent"
                 else -> "Lendo… $pac pacotes"
@@ -671,6 +717,8 @@ class ReaderService : AccessibilityService() {
 
     private fun finish() {
         val totC = totalCards
+        val day = dayTotal()
+        if (day != null) { finishDay(day, totC); return }
         if (total == null && totC != null) { finishCards(totC); return }
         val pac = Store.packages(this)
         val tot = total
@@ -813,7 +861,10 @@ class ReaderService : AccessibilityService() {
 
     private fun updateCount() {
         val totC = totalCards
-        if (total == null && totC != null) {
+        val day = dayTotal()
+        if (day != null) {
+            countView?.text = Store.packages(this).toString(); countSub?.text = "de $day"
+        } else if (total == null && totC != null) {
             countView?.text = Store.size(this).toString(); countSub?.text = "de $totC"
         } else {
             countView?.text = Store.packages(this).toString(); countSub?.text = total?.let { "de $it" } ?: "pacotes"
