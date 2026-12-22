@@ -420,6 +420,8 @@ class MainActivity : Activity() {
         }
         head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, gradient(C.orange, C.orangeDeep, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { export() }.apply { lift(3) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        circuitLine = label("", 12.5f, C.primary, true).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(10), dp(8), dp(2)); setOnClickListener { toggleCircuit() } }
+        head.addView(circuitLine); renderCircuitLine()
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
         chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; render() } }
         chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; render() } }
@@ -1196,6 +1198,7 @@ class MainActivity : Activity() {
             SheetItem("App de entregas", "Ao iniciar, abre: ${appName ?: "escolher app"} · tocar para trocar", iconRes = R.drawable.ic_scan, tint = C.primary) {
                 chooseDeliveryApp(openAfter = false)
             },
+            SheetItem("Enviar direto ao Circuit", (if (sendToCircuit()) "Ligado" else "Desligado") + " · ao gerar o Excel, abre o Circuit (Spoke) sem passar pelo menu", iconRes = R.drawable.ic_download, tint = C.orange, check = sendToCircuit()) { toggleCircuit() },
             SheetItem("Guia de ativação", "Passo a passo animado para ligar a leitura e a bolha", iconRes = R.drawable.ic_play, tint = C.primary) { openGuide() },
             SheetItem("Copiar diagnóstico", "Avançado: só se o suporte pedir", iconRes = R.drawable.ic_list, tint = C.mute) { copyDiagnostic() }
         ))
@@ -1577,6 +1580,18 @@ class MainActivity : Activity() {
     }
 
     // ---------------- Excel ----------------
+    private val CIRCUIT = "com.underwood.route_optimiser"
+    private fun sendToCircuit() = prefs.getBoolean("enviar_circuit", true)
+    private fun toggleCircuit() {
+        val on = !sendToCircuit()
+        prefs.edit().putBoolean("enviar_circuit", on).apply(); renderCircuitLine()
+        Toast.makeText(this, if (on) "Ligado: o Excel abre direto no Circuit" else "Desligado: você escolhe para onde enviar", Toast.LENGTH_LONG).show()
+    }
+    private lateinit var circuitLine: TextView
+    private fun renderCircuitLine() {
+        circuitLine.text = if (sendToCircuit()) "✓ Abre direto no Circuit (Spoke) · tocar para desligar" else "Você escolhe para onde enviar · tocar para abrir direto no Circuit"
+    }
+
     private fun export() {
         if (items.isEmpty()) { Toast.makeText(this, "Nenhum pacote lido ainda", Toast.LENGTH_SHORT).show(); return }
         val name = "circuit-paradas-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".xlsx"
@@ -1598,6 +1613,9 @@ class MainActivity : Activity() {
             Toast.makeText(this, if (saved) "Salvo em Downloads: $name" else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // direto no Circuit, se estiver ligado em Ajustes e ele aceitar; senão, o menu de sempre
+            val direct = Intent(send).setPackage(CIRCUIT)
+            if (sendToCircuit() && packageManager.resolveActivity(direct, 0) != null && runCatching { startActivity(direct) }.isSuccess) return
             startActivity(Intent.createChooser(send, "Enviar planilha para…"))
         } catch (e: Exception) {
             Toast.makeText(this, "Erro ao gerar Excel: ${e.message}", Toast.LENGTH_LONG).show()

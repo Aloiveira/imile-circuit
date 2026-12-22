@@ -28,7 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 object Persist {
     private const val FILE = "packrota-memoria.json"
     private val FILES = listOf("memoria", "organizador")
-    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "guia_visto")
+    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "guia_visto", "enviar_circuit")
 
     private fun key(): SecretKeySpec =
         SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("PackRota·memória·v1·entregas".toByteArray()), "AES")
