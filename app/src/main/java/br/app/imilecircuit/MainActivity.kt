@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -64,6 +63,8 @@ class MainActivity : Activity() {
         setContentView(root)
         selectTab(prefs.getInt("guia", 0))
         renderHeader()
+        // só no pedido novo: tela refeita ou reaberta pelos recentes não abre o app de entregas de novo
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) pedido(intent)
         Store.listener = { if (visibleNow) runOnUiThread { refresh() } }
     }
 
@@ -227,19 +228,38 @@ class MainActivity : Activity() {
 
     private var visibleNow = false
     /** Veio do mapa para marcar os CEPs. */
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("ceps", false)) { selectTab(1); ui.postDelayed({ if (!isFinishing) cepSheet() }, 350) } }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); pedido(i); if (i.getBooleanExtra("ceps", false)) { selectTab(1); ui.postDelayed({ if (!isFinishing) cepSheet() }, 350) } }
 
     override fun onResume() {
         super.onResume()
         if (Theme.isDark(this) != shownDark) { recreate(); return }
-        visibleNow = true; refresh()
-        // primeira vez com a leitura desligada: abre o guia sozinho
-        if (!ReaderService.isEnabled(this) && !prefs.getBoolean("guia_visto", false)) {
-            prefs.edit().putBoolean("guia_visto", true).apply(); openGuide()
-        } else askDailyPrice()
+        visibleNow = true; GuideReturn.esconde(); refresh()
+        if (abrirEntregas) { abrirEntregas = false; selectTab(0); openDeliveryApp(askIfUnknown = true); return }
+        // primeira configuração deste aparelho, ou volta de uma tela que o guia abriu: mostra o guia no passo certo
+        if (Setup.deveAbrir(this, ReaderService.isEnabled(this), android.os.SystemClock.elapsedRealtime(), GuideScreens.boot(this))) startActivity(GuideReturn.intent(this))
+        else askDailyPrice()
     }
-    private fun openGuide() = startActivity(Intent(this, GuideActivity::class.java))
-    override fun onPause() { visibleNow = false; super.onPause() }
+    companion object {
+        /** Botão final do guia: abre o app de entregas (ou pergunta qual é). */
+        const val ABRIR_ENTREGAS = "abrir_entregas"
+        private var abrirEntregas = false       // vale uma vez, mesmo se a tela for refeita ao trocar de tema
+    }
+    private fun pedido(i: Intent) { if (i.getBooleanExtra(ABRIR_ENTREGAS, false)) { i.removeExtra(ABRIR_ENTREGAS); abrirEntregas = true } }
+    private fun openGuide() { Setup.quis(this); startActivity(GuideReturn.intent(this)) }
+
+    /** Chave ligada mas serviço parado: só avisa depois de alguns segundos, para não dar alarme falso ao abrir o app. */
+    private var semServico = 0L
+    private var leituraVista = Setup.Leitura.DESLIGADA
+    private fun leitura(): Setup.Leitura {
+        val on = ReaderService.isEnabled(this); val up = ReaderService.instance != null
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!on || up) semServico = 0L else if (semServico == 0L) semServico = now
+        return Setup.leitura(on, up, if (semServico == 0L) 0 else now - semServico)
+    }
+    private val vigiaLeitura = object : Runnable {
+        override fun run() { if (!visibleNow) return; if (leitura() != leituraVista) refresh() else ui.postDelayed(this, 700) }
+    }
+    override fun onPause() { visibleNow = false; semServico = 0L; ui.removeCallbacks(vigiaLeitura); super.onPause() }
 
     // memória que sobrevive à desinstalação: grava a cópia ao sair do app (só se mudou)
     override fun onStop() {
@@ -1212,86 +1232,48 @@ class MainActivity : Activity() {
         actionHolder.removeAllViews()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val full = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        val overlayOk = Settings.canDrawOverlays(this)
-        val readerOk = ReaderService.isEnabled(this)
-
-        // a Xiaomi e outras marcas congelam o app em segundo plano, e a bolha não aparece ao voltar para o app de entregas
-        val batteryOk = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-
-        // passo a passo de ativação
-        if (!overlayOk || !readerOk || !batteryOk) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; background = softCard(18, 6)
-                setPadding(dp(22), dp(20), dp(22), dp(14))
-            }
-            card.addView(label("Ativar o PackRota", 16f, C.ink, true).apply { setPadding(0, 0, 0, dp(6)) })
-            card.addView(setupRow("1", "Sobreposição de tela", "mostra a bolha sobre o app de entregas", overlayOk) {
-                openGuide()
-            })
-            card.addView(setupRow("2", "Leitura (acessibilidade)", "lê a lista e rola sozinho", readerOk) { openGuide() })
-            card.addView(setupRow("3", "Bateria sem restrição", "para a bolha não sumir em segundo plano", batteryOk) { askBattery() })
-            if (!overlayOk || !readerOk) card.addView(link("Não sabe como? Ver o passo a passo animado") { openGuide() }.apply { setPadding(0, dp(6), 0, dp(8)) })
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = softCard(18, 6); setPadding(dp(22), dp(20), dp(22), dp(18)) }
+        fun aviso(title: String, sub: String, button: String, act: () -> Unit) {
+            card.addView(label(title, 20f, C.ink, strong = true))
+            card.addView(label(sub, 16f, C.mute).apply { setPadding(0, dp(6), 0, dp(14)); setLineSpacing(0f, 1.25f) })
+            card.addView(label(button, 18f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER; minHeight = dp(60); setPadding(dp(14), dp(10), dp(14), dp(10)); background = touchable(rounded(C.fill, 16)); setOnClickListener { act() }
+            }, full)
             col.addView(card, full)
         }
-
-        val ready = readerOk
-        col.addView(pill("Abrir app de entregas", R.drawable.ic_scan,
-            rounded(if (ready) C.fill else C.offFill, 16), Color.WHITE, 18f) {
-            if (ready) openDeliveryApp(askIfUnknown = true)
-            else openGuide()
-        }.apply { minimumHeight = dp(60) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (overlayOk && readerOk && batteryOk) 0 else 12) })
-        actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
-
-    private fun askBattery() {
-        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
-            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
-    }
-
-    /** Uma linha do passo a passo: número, título, explicação e ✓ ou botão "Ativar". */
-    private fun setupRow(n: String, title: String, sub: String, ok: Boolean, onClick: () -> Unit): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+        when (leituraVista) {
+            Setup.Leitura.DESLIGADA -> aviso("Falta ligar a leitura", "O PackRota mostra o que tocar, um passo por vez.", "CONTINUAR") { openGuide() }
+            Setup.Leitura.PARADA -> aviso("A leitura parou.", "Reinicie o celular. Não voltou? Desligue e ligue a chave do PackRota.", "ABRIR A TELA") {
+                if (!GuideScreens.abre(this, Setup.Tela.LISTA)) openGuide()
+            }
+            else -> col.addView(pill("Abrir app de entregas", R.drawable.ic_scan, rounded(C.fill, 16), Color.WHITE, 18f) { openDeliveryApp(askIfUnknown = true) }.apply { minimumHeight = dp(60) }, full)
         }
-        row.addView(label(if (ok) "✓" else n, 14f, Color.WHITE, strong = true).apply {
-            gravity = Gravity.CENTER; background = rounded(if (ok) C.okFill else C.fill, 99)
-        }, LinearLayout.LayoutParams(dp(28), dp(28)))
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
-        txt.addView(label(title, 16f, C.ink, true))
-        txt.addView(label(if (ok) "Ativo" else sub, 14f, if (ok) C.ok else C.mute).apply { setPadding(0, dp(3), 0, 0) })
-        row.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (!ok) row.addView(label("Ativar", 16f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = touchable(rounded(C.fill, 16)); isClickable = true; minHeight = dp(48)
-            setPadding(dp(16), dp(10), dp(16), dp(10)); setOnClickListener { onClick() }
-        })
-        return row
+        // algumas marcas congelam o app em segundo plano e a bolha some: oferece só depois da primeira leitura
+        if (leituraVista == Setup.Leitura.ATIVA && items.isNotEmpty() && !Setup.recusouBateria(this) && !GuideScreens.bateriaLivre(this)) {
+            col.addView(label("Para a bolha não sumir: o celular pode fechar o PackRota para economizar bateria.", 16f, C.mute).apply { setPadding(dp(4), dp(12), dp(4), 0); setLineSpacing(0f, 1.2f) })
+            col.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(link("Permitir") { GuideScreens.pedeBateria(this@MainActivity) })
+                addView(link("Agora não") { Setup.semBateria(this@MainActivity); renderMainButton() })
+            })
+        }
+        actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun link(text: String, onClick: () -> Unit) = label(text, 16f, C.primary, true).apply {
         gravity = Gravity.CENTER_VERTICAL; minHeight = dp(48); setPadding(dp(4), dp(10), dp(16), dp(10)); isClickable = true; setOnClickListener { onClick() }
     }
 
-    /** Passo a passo para ligar a leitura direta (acessibilidade). */
-    private fun explainDirect() {
-        val restricted = Build.VERSION.SDK_INT >= 33
-        val msg = buildString {
-            append("O PackRota vai ler o texto da lista do seu app de entregas, como um leitor de tela. No Circuit, só quando você toca em Preencher pacotes, ele também lê a rota e põe a quantidade de cada parada.\n\n")
-            if (restricted) {
-                append("1. Como o app não veio da Play Store, o Android bloqueia isso no começo. Abra: Configurações → Apps → PackRota → menu ⋮ (canto de cima) → \"Permitir configurações restritas\".\n\n")
-                append("2. Depois, em Acessibilidade → Apps instalados → \"PackRota – leitura de entregas\" → ativar.\n\n")
-            } else {
-                append("Em Acessibilidade → Apps instalados → \"PackRota – leitura de entregas\" → ativar.\n\n")
-            }
-            append("O Android vai mostrar um aviso forte — é padrão para esse tipo de recurso.")
+    /** A bolha usa a janela da leitura; em algum celular pode precisar também desta permissão. */
+    private fun bubbleHelp() {
+        if (Settings.canDrawOverlays(this)) {
+            Ask(this, Ask.Kind.INFO, "A bolha não aparece?", "A permissão já está ligada. No Painel, toque em Abrir app de entregas. A bolha volta com a lista aberta.").main("Entendi").show(); return
         }
-        val b = Ask(this, Ask.Kind.INFO, "Ativar leitura", msg)
-            .main("Abrir Acessibilidade") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        if (restricted) b.other("Abrir info do app") {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }
-        b.other("Agora não").show()
+        Ask(this, Ask.Kind.INFO, "A bolha não aparece?", "Primeiro, no Painel, toque em Abrir app de entregas.\n\nNão apareceu? Toque em ABRIR A TELA, ache PackRota na lista e ligue a chave.")
+            .main("ABRIR A TELA") {
+                val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                runCatching { startActivity(Intent(i).setData(Uri.parse("package:$packageName"))) }.onFailure { runCatching { startActivity(i) } }
+            }.other("Agora não").show()
     }
 
     /** Ajustes (engrenagem no topo): coisas que não precisam ficar na tela principal. */
@@ -1303,7 +1285,9 @@ class MainActivity : Activity() {
             },
             SheetItem("Enviar direto ao Circuit", (if (sendToCircuit()) "Ligado" else "Desligado") + " · ao gerar o Excel, abre o Circuit (Spoke) sem passar pelo menu", iconRes = R.drawable.ic_download, tint = C.primary, check = sendToCircuit()) { toggleCircuit() },
             SheetItem("Aparência: " + when (Theme.choice(this)) { Theme.LIGHT -> "clara"; Theme.DARK -> "escura"; else -> "automática" }, "Clara, escura ou igual ao celular", iconRes = if (C.dark) R.drawable.ic_moon else R.drawable.ic_sun, tint = C.primary) { chooseTheme() },
-            SheetItem("Guia de ativação", "Passo a passo animado para ligar a leitura e a bolha", iconRes = R.drawable.ic_play, tint = C.primary) { openGuide() },
+            SheetItem("Guia de ativação", "Passo a passo para ligar a leitura", iconRes = R.drawable.ic_play, tint = C.primary) { openGuide() },
+            SheetItem("A bolha não aparece?", "Veja o que fazer", iconRes = R.drawable.ic_info, tint = C.primary) { bubbleHelp() },
+            SheetItem("Pedir ajuda", "Mostra um texto pronto; você escolhe para quem mandar", iconRes = R.drawable.ic_person, tint = C.primary) { startActivity(GuideReturn.intent(this).putExtra(GuideActivity.AJUDA, true)) },
             SheetItem("Copiar diagnóstico", "Avançado: só se o suporte pedir", iconRes = R.drawable.ic_list, tint = C.mute) { copyDiagnostic() }
         ))
     }
@@ -1532,9 +1516,10 @@ class MainActivity : Activity() {
         statDeliveries.text = items.size.toString()
         statPackages.text = stops.sumOf { it.packages }.toString()
         statHoods.text = stops.size.toString()
-        val direct = ReaderService.isEnabled(this)
-        statusDot.background = rounded(if (direct) C.topOk else Color.argb(150, 255, 255, 255), 99)
-        statusText.text = if (direct) "Leitura ativa" else "Leitura desligada"
+        leituraVista = leitura()
+        statusDot.background = rounded(when (leituraVista) { Setup.Leitura.ATIVA -> C.topOk; Setup.Leitura.PARADA -> Color.parseColor("#FFB86B"); else -> Color.argb(150, 255, 255, 255) }, 99)
+        statusText.text = when (leituraVista) { Setup.Leitura.ATIVA -> "Leitura ativa"; Setup.Leitura.PARADA -> "Leitura parada"; Setup.Leitura.CONFERINDO -> "Conferindo…"; else -> "Leitura desligada" }
+        ui.removeCallbacks(vigiaLeitura); ui.postDelayed(vigiaLeitura, 700)
         val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
         appLine.text = android.text.Html.fromHtml(
             "Ao iniciar, abre: <b>" + android.text.TextUtils.htmlEncode(appName ?: "escolher app") + "</b> &nbsp;<font color='#${"%06X".format(C.primary and 0xFFFFFF)}'>trocar</font>",
@@ -1711,7 +1696,7 @@ class MainActivity : Activity() {
             !ReaderService.isEnabled(this) -> { Toast.makeText(this, "Ligue a leitura para o PackRota preencher os pacotes", Toast.LENGTH_LONG).show(); openGuide() }
             else -> {
                 CircuitPlan.dismiss(this, false)
-                if (!ReaderService.wakeFiller()) { tell("Leitura parada", "Desligue e ligue de novo a leitura do PackRota em Acessibilidade."); return }
+                if (!ReaderService.wakeFiller()) { tell("A leitura parou", "Reinicie o celular. Não voltou? Desligue e ligue a chave do PackRota em Acessibilidade."); return }
                 startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 Toast.makeText(this, "Abra a rota importada e toque em Preencher pacotes", Toast.LENGTH_LONG).show()
             }

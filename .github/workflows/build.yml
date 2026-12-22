@@ -54,3 +54,10 @@ jobs:
           tag_name: v${{ github.run_number }}
           name: PackRota v${{ github.run_number }}
           files: packrota.apk
+          body: |
+            ## Como instalar o PackRota
+            1. Baixe só por esta página: o arquivo `packrota.apk` está logo abaixo.
+            2. Abra o arquivo. Se o celular pedir, permita instalar por este app.
+            3. Se aparecer **"Verificar app"**, toque nele e espere.
+            4. Se aparecer **"App bloqueado para proteger seu dispositivo"**, pare aqui. Você não fez nada errado: o Google bloqueia apps de fora da Play Store que usam Acessibilidade. **Não desligue o Play Protect.** Mande uma foto da tela para quem te passou o app.
+            5. Instalou? Abra o PackRota e siga a tela.

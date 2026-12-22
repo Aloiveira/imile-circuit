@@ -160,6 +160,7 @@ class ReaderService : AccessibilityService() {
         deliveryPkg = prefsPkg()
         main.postDelayed(watchdog, 700)
         if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null && !isClosed()) showOverlay()
+        GuideReturn.ligou(this, main)       // ligou pelo guia: volta para ele (uma vez)
     }
 
     private fun prefsPkg() = getSharedPreferences("config", MODE_PRIVATE).getString("app_entregas", null)
@@ -244,7 +245,7 @@ class ReaderService : AccessibilityService() {
         main.removeCallbacksAndMessages(null)
         worker.removeCallbacksAndMessages(null)
         workerThread.quitSafely()
-        hideOverlay()
+        hideOverlay(); GuideReturn.esconde()
         super.onDestroy()
     }
 

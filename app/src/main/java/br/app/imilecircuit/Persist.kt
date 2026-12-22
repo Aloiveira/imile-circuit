@@ -28,7 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 object Persist {
     private const val FILE = "packrota-memoria.json"
     private val FILES = listOf("memoria", "organizador")
-    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "guia_visto", "enviar_circuit", "meus_ceps", "fora_do_cep_ok")
+    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "enviar_circuit", "meus_ceps", "fora_do_cep_ok")
 
     private fun key(): SecretKeySpec =
         SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("PackRota·memória·v1·entregas".toByteArray()), "AES")
@@ -52,10 +52,12 @@ object Persist {
         return o
     }
 
-    private fun restore(ctx: Context, name: String, o: JSONObject, clearFirst: Boolean) {
+    /** O estado do guia é de cada aparelho: cópias antigas ainda trazem "guia_visto", que aqui é ignorado. */
+    internal fun restore(ctx: Context, name: String, o: JSONObject, clearFirst: Boolean) {
         val ed = ctx.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
         if (clearFirst) ed.clear()
         o.keys().forEach { k ->
+            if (Setup.local(k)) return@forEach
             val e = o.getJSONObject(k)
             when (e.getString("t")) {
                 "enc" -> ed.putString(k, runCatching { Vault.encrypt(e.getString("v")) }.getOrElse { e.getString("v") })

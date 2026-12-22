@@ -6,9 +6,22 @@ App Android que lê a lista do app de entregas no próprio celular (texto da tel
 Ao enviar este projeto para um repositório no GitHub, a ação **Gerar APK** compila sozinha.
 O arquivo `packrota.apk` aparece em **Releases** do repositório.
 
+## Como instalar o PackRota
+1. Baixe só por esta página: o arquivo `packrota.apk` em **Releases** deste repositório.
+2. Abra o arquivo. Se o celular pedir, permita instalar por este app.
+3. Se aparecer **"Verificar app"**, toque nele e espere.
+4. Se aparecer **"App bloqueado para proteger seu dispositivo"**, pare aqui. Você não fez nada errado: o Google bloqueia apps de fora da Play Store que usam Acessibilidade. **Não desligue o Play Protect.** Mande uma foto da tela para quem te passou o app.
+5. Instalou? Abra o PackRota e siga a tela.
+
+O texto dos avisos pode mudar um pouco de um celular para outro.
+
+Mensagem pronta para mandar junto com o link desta página:
+
+> Este é o PackRota. Baixe só por este link e abra o arquivo. Se aparecer "Verificar app", toque e espere. Se aparecer "App bloqueado para proteger seu dispositivo", pare: você não fez nada errado. Não desligue o Play Protect e me mande uma foto da tela. Se instalou, abra o PackRota e siga a tela.
+
 ## Como usar
-1. Instale o APK (permita "instalar apps desconhecidos").
-2. Abra o app e siga o passo a passo para ligar a leitura (Acessibilidade) e a bolha.
+1. Instale o app (veja acima).
+2. Abra o app e siga a tela para ligar a leitura (Acessibilidade). O app abre a tela certa; quem liga a chave é você. Se o Android mostrar "Configuração restrita", toque em **OK** e volte: o app mostra o que fazer. Não deu? Toque em **PEDIR AJUDA**.
 3. Toque em **Abrir app de entregas**, passe pela aba Entrega e abra **Tarefas de Hoje**.
 4. Toque na bolha: ela rola a lista sozinha e confere o total de pacotes. **↻** lê de novo.
 5. Na guia **Paradas**, confira os avisos e as perguntas de "Mesma parada?".
@@ -29,7 +42,7 @@ Ruas, CEPs e posições: IBGE, Cadastro Nacional de Endereços para Fins Estatí
 `gradle :app:testDebugUnitTest` roda as regras de endereço, contagem, ganhos e bipagem.
 
 ## Segurança
-- O app **não tem acesso à internet** (permissão bloqueada): nomes e endereços nunca saem do celular.
+- O app **não tem acesso à internet** (permissão bloqueada). Nomes e endereços só saem do celular quando você envia algo, como a planilha.
 - A lista de clientes é salva **criptografada** (AES-256, chave no Keystore do Android).
 - A leitura por acessibilidade só processa o app de entregas escolhido e, quando você toca em **Preencher pacotes**, a rota aberta no Circuit.
 - Nenhuma chave, senha ou dado de cliente fica neste repositório (`.gitignore` bloqueia planilhas, diagnósticos e chaves).
