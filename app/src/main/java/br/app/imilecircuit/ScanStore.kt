@@ -15,6 +15,13 @@ object ScanStore {
     private val scannedCodes = HashMap<String, String>()   // código já bipado nesta lista -> chave do cliente
     private val count = HashMap<String, Int>()             // chave do cliente -> pacotes bipados
 
+    private val PACKAGE = Regex("\\d{10,16}")
+    /**
+     * A etiqueta tem o número do pacote (QR e código de barras, iguais) e outro código bem mais comprido.
+     * Vale sempre o número do pacote, para o mesmo pacote não contar duas vezes; null = só apareceu outro código.
+     */
+    fun packageCode(codes: List<String>): String? = codes.map { it.trim() }.firstOrNull { PACKAGE.matches(it) }
+
     fun clientKey(d: Delivery) = norm(d.name) + "|" + norm(d.raw)
 
     @Synchronized private fun load(ctx: Context) {
@@ -50,6 +57,20 @@ object ScanStore {
         if (code.isNotEmpty()) { codeToClient[code] = key; scannedCodes[code] = key }
         count[key] = (count[key] ?: 0) + 1
         save(ctx)
+    }
+
+    /** O endereço foi lido melhor: a contagem e os códigos passam para a chave nova. */
+    @Synchronized fun rename(ctx: Context, old: String, new: String) {
+        load(ctx)
+        if (old !in count && old !in codeToClient.values) return
+        count.remove(old)?.let { count[new] = (count[new] ?: 0) + it }
+        listOf(codeToClient, scannedCodes).forEach { m -> m.keys.toList().forEach { k -> if (m[k] == old) m[k] = new } }
+        save(ctx)
+    }
+
+    /** Parada removida da lista: a contagem dela sai junto. */
+    @Synchronized fun forget(ctx: Context, keys: List<String>) {
+        load(ctx); keys.forEach { count.remove(it) }; scannedCodes.values.removeAll(keys.toSet()); save(ctx)
     }
 
     /** Zera a bipagem da lista atual (os códigos aprendidos continuam). */

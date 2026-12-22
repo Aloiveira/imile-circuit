@@ -91,7 +91,7 @@ object Memory {
 
     /** Para o usuário conferir: (endereço lido -> endereço corrigido). */
     @Synchronized
-    fun correctionList(ctx: Context): List<Pair<String, String>> { load(ctx); return corrections.map { it.key to it.value }.sortedBy { it.second } }
+    fun correctionList(ctx: Context): List<Pair<String, String>> { load(ctx); return corrections.map { it.key to it.value.split('\t').filter { p -> p.isNotBlank() }.joinToString(", ") }.sortedBy { it.second } }
 
     @Synchronized
     fun stats(ctx: Context): Stats {

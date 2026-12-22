@@ -10,8 +10,8 @@ android {
         applicationId = "br.app.imilecircuit"
         minSdk = 30
         targetSdk = 34
-        versionCode = 47
-        versionName = "8.0"
+        versionCode = 49
+        versionName = "8.2"
     }
     // Assinatura FIXA: todas as versões saem com a mesma chave, então instalam por cima da anterior.
     // A chave é criada pelo GitHub com a senha do segredo PR_KS_PASS e fica criptografada em signing/.
@@ -32,6 +32,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 dependencies {
@@ -42,4 +43,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("androidx.core:core-ktx:1.13.1")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

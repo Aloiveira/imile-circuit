@@ -16,6 +16,12 @@ object Store {
     private val byName = HashMap<String, MutableList<Int>>()   // nome -> posições
     private var loaded = false
     private var packages = 0
+    /** Posições das entregas vistas na leitura atual: a conferência do total usa só estas, não as que já estavam guardadas. */
+    private val seen = HashSet<Int>()
+    /** Identifica a lista atual: "Começar lista nova" troca, e a próxima rota do dia soma nos ganhos. */
+    private var listId = ""
+    @Synchronized fun listId(ctx: Context): String { load(ctx); return listId }
+    private fun today() = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
     var listener: (() -> Unit)? = null
 
     private fun key(d: Delivery) = norm(d.name) + "|" + norm(d.raw)
@@ -33,9 +39,8 @@ object Store {
 
     /** Mesmo número de casa (ou a leitura parcial não tem número nenhum para comparar). */
     private fun sameHouse(a: Delivery, b: Delivery): Boolean {
-        val na = Regex("\\d+").find(a.raw)?.value?.trimStart('0')
-        val nb = Regex("\\d+").find(b.raw)?.value?.trimStart('0')
-        return na == null || nb == null || na == nb
+        val na = AddressParser.house(a.raw).second; val nb = AddressParser.house(b.raw).second
+        return na.isEmpty() || nb.isEmpty() || na == nb
     }
 
     @Synchronized
@@ -48,16 +53,42 @@ object Store {
     @Synchronized
     fun packages(ctx: Context): Int { load(ctx); return packages }
 
-    /** Junta as entregas novas; devolve quantas eram novas. Nunca repete a mesma entrega. */
+    /** Começa uma leitura nova: zera a contagem, sem apagar nada da lista. */
     @Synchronized
-    fun add(ctx: Context, list: List<Delivery>): Int {
+    fun beginRead() { seen.clear(); reading = true }
+
+    /** Fim da leitura: grava o que faltar. */
+    @Synchronized
+    fun endRead(ctx: Context) { reading = false; if (unsaved) save(ctx) }
+
+    // criptografar a lista a cada página deixava a leitura lenta: durante a leitura, grava no máximo a cada 3 s
+    private var reading = false
+    private var unsaved = false
+    private var savedAt = 0L
+
+    /** Entregas (cards) vistas na leitura atual. */
+    @Synchronized
+    fun seenSize(): Int = seen.size
+
+    @Synchronized
+    fun seenItems(): List<Delivery> = seen.sorted().map { items[it] }
+
+    /** Pacotes das entregas vistas na leitura atual. */
+    @Synchronized
+    fun seenPackages(): Int = seen.sumOf { items[it].count.coerceAtLeast(1) }
+
+    /** Junta as entregas novas; devolve quantas eram novas. Nunca repete a mesma entrega. [mark]: conta na leitura atual. */
+    @Synchronized
+    fun add(ctx: Context, list: List<Delivery>, mark: Boolean = false, passive: Boolean = false): Int {
         load(ctx)
         var n = 0
         var changed = false
         for (d in list) {
             val k = key(d)
+            if (passive && k in removed) continue      // você removeu: só volta se pedir uma leitura nova
             val exact = byKey[k]
             if (exact != null) {
+                if (mark) seen += exact
                 // mesma leitura de novo: só atualiza a quantidade, se mudou no app
                 if (d.count > 0 && items[exact].count != d.count) { items[exact] = items[exact].copy(count = d.count); changed = true }
                 continue
@@ -65,42 +96,55 @@ object Store {
             val nm = norm(d.name)
             val candidates = if (nm.isNotEmpty()) (byName[nm].orEmpty() + byName[""].orEmpty()) else items.indices.toList()
             // leitura parcial x completa do MESMO cliente (mesmo nome e quantidade): junta, ficando com a completa
-            val i = candidates.firstOrNull { Same.delivery(items[it], d) }
-                ?: candidates.firstOrNull { (items[it].partial || d.partial) && norm(items[it].name) == nm && items[it].count == d.count && sameHouse(items[it], d) }
+            val i = candidates.filter { Same.delivery(items[it], d) }.maxByOrNull { Same.ratio(norm(items[it].raw), norm(d.raw)) }      // a mais parecida, não a primeira
+                ?: candidates.firstOrNull { (items[it].ocr || d.ocr) && (items[it].partial || d.partial) && norm(items[it].name) == nm && items[it].count == d.count && sameHouse(items[it], d) }
             if (i == null) {
-                items += d; index(items.size - 1, d); n++
+                items += d.copy(day = today()); index(items.size - 1, d); n++
+                if (mark) seen += items.size - 1
             } else {
-                items[i] = Same.merge(items[i], d); index(i, items[i]); byKey[k] = i
+                if (mark) seen += i
+                val was = key(items[i])
+                items[i] = Same.merge(items[i], d).copy(day = items[i].day)
+                if (key(items[i]) != was) ScanStore.rename(ctx, was, key(items[i]))      // o que já foi bipado continua dele
+                index(i, items[i]); byKey[k] = i
             }
             changed = true
         }
         if (changed) {
             packages = items.sumOf { it.count.coerceAtLeast(1) }
-            save(ctx)
+            if (reading && System.currentTimeMillis() - savedAt < 3000) unsaved = true else save(ctx)
             listener?.invoke()
         }
         return n
     }
 
+    private val removed = HashSet<String>()
+    private fun seenKeys() = seen.map { key(items[it]) }
+    private fun restoreSeen(keys: List<String>) { seen.clear(); keys.forEach { k -> byKey[k]?.let { seen += it } } }
+
     @Synchronized
     fun remove(ctx: Context, index: Int) {
         load(ctx)
-        if (index in items.indices) { items.removeAt(index); reindex(); save(ctx) }
+        if (index in items.indices) { val k = seenKeys(); items.removeAt(index); reindex(); restoreSeen(k); save(ctx) }
     }
 
     @Synchronized
     fun removeAll(ctx: Context, list: List<Delivery>) {
         load(ctx)
         val keys = list.map { key(it) }.toSet()
-        if (items.removeAll { key(it) in keys }) { reindex(); save(ctx) }
+        removed += keys
+        val k = seenKeys()
+        if (items.removeAll { key(it) in keys }) { reindex(); restoreSeen(k); save(ctx) }
     }
 
     @Synchronized
-    fun clear(ctx: Context) { load(ctx); items.clear(); reindex(); save(ctx) }
+    fun clear(ctx: Context) { load(ctx); seen.clear(); removed.clear(); items.clear(); listId = newId(); reindex(); save(ctx) }
+    private fun newId() = System.currentTimeMillis().toString(36)
 
     private fun load(ctx: Context) {
         if (loaded) return
         loaded = true
+        listId = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lista_id", null) ?: newId()
         val stored = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lista", null)
         val s = stored?.let { Vault.decrypt(it) }
         if (s != null) runCatching {
@@ -110,22 +154,25 @@ object Store {
                 items += Delivery(
                     o.optString("name"), o.optString("street"), o.optString("number"), o.optString("comp"),
                     o.optString("district"), o.optString("city"), o.optString("state"), o.optInt("count", 1), o.optString("raw"),
-                    o.optBoolean("partial", false), o.optBoolean("ocr", false)
+                    o.optBoolean("partial", false), o.optBoolean("ocr", false),
+                    o.optString("day").ifBlank { today() }
                 )
             }
         }
         reindex()
-        if (stored != null && !stored.startsWith("v1:")) save(ctx)    // lista antiga sem criptografia: protege agora
+        // lista de versão antiga (sem criptografia, sem dia ou sem identificador): grava já no formato novo
+        if (s != null && (!stored.startsWith("v1:") || !ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains("lista_id"))) save(ctx)
     }
 
     private fun save(ctx: Context) {
+        unsaved = false; savedAt = System.currentTimeMillis()
         val a = JSONArray()
         items.forEach {
             a.put(JSONObject().put("name", it.name).put("street", it.street).put("number", it.number)
                 .put("comp", it.complement).put("district", it.district).put("city", it.city)
-                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial).put("ocr", it.ocr))
+                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial).put("ocr", it.ocr).put("day", it.day))
         }
         val data = runCatching { Vault.encrypt(a.toString()) }.getOrElse { a.toString() }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", data).apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", data).putString("lista_id", listId).apply()
     }
 }

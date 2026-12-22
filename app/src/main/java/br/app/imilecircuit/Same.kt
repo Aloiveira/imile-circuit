@@ -50,9 +50,8 @@ object Same {
 
     /** Rua (só letras) e número da casa, tirados do texto original: não depende da separação em campos. */
     private fun place(d: Delivery): Pair<String, String> {
-        val m = Regex("^(\\D+?)(\\d+)").find(d.raw.ifBlank { d.street + " " + d.number })
-        return if (m != null) letters(m.groupValues[1]) to m.groupValues[2].trimStart('0')
-               else letters(d.street) to digits(d.number).trimStart('0')
+        val (street, number) = AddressParser.house(d.raw.ifBlank { d.street + " " + d.number })
+        return letters(street) to digits(number)
     }
 
     /**
@@ -64,9 +63,18 @@ object Same {
      */
     fun delivery(a: Delivery, b: Delivery): Boolean {
         val fa = letters(a.raw.ifBlank { a.line1 }); val fb = letters(b.raw.ifBlank { b.line1 })
+        if (!a.ocr && !b.ocr) {
+            // texto exato da tela: só é a mesma entrega se o nome for igual e um endereço contiver o outro inteiro
+            // (ap 12 x ap 34, bloco A x bloco B e nº 100 x 250 são entregas diferentes)
+            if (norm(a.name) != norm(b.name)) return false
+            val x = " ${norm(a.raw.ifBlank { a.line1 })} "; val y = " ${norm(b.raw.ifBlank { b.line1 })} "
+            return x.contains(y) || y.contains(x)
+        }
         val text = ratio(fa, fb)
         val na = nums(a.raw.ifBlank { a.line1 }); val nb = nums(b.raw.ifBlank { b.line1 })
         if (na == nb && text >= 0.75 && sameName(a.name, b.name, loose = true)) return true
+        // foto: "ap 12" e "ap 34" são entregas diferentes; "12" e "17" podem ser um erro de leitura
+        if (na.size == nb.size && na.size > 1 && na.zip(nb).any { (x, y) -> ratio(x, y) < 0.5 }) return false
         // mesmo nome + mesma rua e número da casa = mesma pessoa, mesmo que o resto tenha sido lido cortado
         if (a.name.isNotBlank() && b.name.isNotBlank() && sameName(a.name, b.name, loose = false) && samePlace(a, b)) return true
         val digitsClose = ratio(na.joinToString(" "), nb.joinToString(" ")) >= 0.7

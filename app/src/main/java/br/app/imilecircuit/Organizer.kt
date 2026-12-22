@@ -8,7 +8,7 @@ import java.text.Normalizer
  *
  *  1. NORMALIZADOR — padroniza o endereço: "R." -> "Rua", "Dr." -> "Doutor", acha o número da casa
  *     mesmo misturado com "Quadra 2", "casa 15", "Bl 15 Ap 95", "Torre A"; separa complemento e condomínio.
- *  2. AGRUPADOR — une num só ponto de entrega: mesma rua + mesmo número, ou mesma rua + mesmo condomínio.
+ *  2. AGRUPADOR — une num só ponto de entrega: mesma rua + mesmo número. Mesmo condomínio com outro número vira pergunta.
  *     Também respeita junções/separações feitas à mão.
  *  3. REVISOR — marca o que merece conferência (sem número, juntado por condomínio, sem tipo de rua).
  */
@@ -19,7 +19,10 @@ object Organizer {
         val condo: String, val district: String, val city: String, val state: String,
         val suggest: String = ""      // "rua|número|complemento" sugerido quando o número vem antes da rua (só com sua confirmação)
     ) {
-        val place: String get() = skey.replace(" ", "") + "|" + number
+        /** Identifica o lugar: rua, número e tipo (Rua, Avenida…), para juntar ou separar um sem arrastar o outro. */
+        val place: String get() = plainPlace + (kind?.let { "|$it" } ?: "")
+        val plainPlace: String get() = skey.replace(" ", "") + "|" + number      // formato das versões antigas
+        val kind: String? get() = typeOf(street)
     }
 
     class Stop(
@@ -33,18 +36,12 @@ object Organizer {
 
     // ---------------------------------------------------------------- normalizador
 
-    private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
+    private fun plain(s: String) = AddressParser.plain(s)
 
     private val NOT_DISTRICT = setOf("rua", "r", "avenida", "av", "estrada", "travessa", "casa", "apto", "ap", "apartamento", "bloco", "bl",
         "caso", "atenda", "jogar", "portao", "fundos", "frente", "entregar", "deixar", "por", "cima", "lote", "quadra")
 
-    private val TYPES = mapOf(
-        "r" to "Rua", "rua" to "Rua", "av" to "Avenida", "avenida" to "Avenida", "est" to "Estrada", "estr" to "Estrada",
-        "estrada" to "Estrada", "tv" to "Travessa", "trav" to "Travessa", "travessa" to "Travessa", "al" to "Alameda",
-        "alameda" to "Alameda", "pc" to "Praça", "pca" to "Praça", "praca" to "Praça", "rod" to "Rodovia", "rodovia" to "Rodovia",
-        "vl" to "Viela", "viela" to "Viela", "lg" to "Largo", "largo" to "Largo", "pq" to "Parque", "beco" to "Beco",
-        "passagem" to "Passagem", "ladeira" to "Ladeira", "via" to "Via", "servidao" to "Servidão"
-    )
+    private val TYPES = AddressParser.TYPES
     private val TYPE_NAMES = TYPES.values.map { plain(it) }.toSet()
     private val TITLES = mapOf(
         "dr" to "Doutor", "dra" to "Doutora", "prof" to "Professor", "profa" to "Professora", "cel" to "Coronel",
@@ -52,23 +49,18 @@ object Organizer {
         "sta" to "Santa", "pres" to "Presidente", "gov" to "Governador", "ten" to "Tenente", "sgt" to "Sargento",
         "mal" to "Marechal", "dep" to "Deputado", "ver" to "Vereador"
     )
-    private val COMP = setOf(
-        "casa", "cs", "c", "bl", "bloco", "blc", "ap", "apto", "apt", "apartamento", "torre", "t", "quadra", "qd", "q",
-        "lote", "lt", "l", "conj", "conjunto", "sala", "sl", "andar", "fundos", "fds", "frente", "sobrado", "kit", "kitnet",
-        "box", "loja", "galpao", "unidade", "un", "predio", "edificio", "ed", "residencial", "res", "condominio", "cond",
-        "chacara", "sitio", "km"
-    )
-    private val SMALL = setOf("de", "da", "do", "dos", "das", "e")
+    private val COMP = AddressParser.COMP
+    private val SMALL = AddressParser.SMALL
     private val CONDO = Regex(
         "\\b(residencial|res\\.?|condom[ií]nio|cond\\.?|edif[ií]cio|ed\\.?|conjunto habitacional|conjunto)\\s+" +
             "([A-Za-zÀ-ú][\\wÀ-ú]*(?:\\s+(?!casa|bl|bloco|ap|apto|apartamento|torre|quadra)[A-Za-zÀ-ú][\\wÀ-ú]*)?)",
         RegexOption.IGNORE_CASE
     )
-    private val NUM = Regex("\\d+[A-Za-z]?")
+    private val CONDO_NOT_NAME = setOf("casa", "bl", "bloco", "ap", "apto", "apartamento", "torre", "quadra")
 
     private fun cap(w: String): String =
         if (w.contains('-')) w.split('-').joinToString("-") { cap(it) }
-        else if (w.length <= 3 && w.all { it.isUpperCase() }) w
+        else if (w.all { it.isUpperCase() } && (w.length <= 3 || w.all { it in "IVXLC" })) w
         else w.take(1).uppercase() + w.drop(1).lowercase()
 
     // cache: cada endereço é arrumado uma vez só (a lista inteira não é refeita a cada toque)
@@ -113,7 +105,7 @@ object Organizer {
     fun normalize(ctx: Context, d: Delivery): Norm {
         val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
         val fixed = Memory.correctionFor(ctx, original)
-        val ck = Memory.gen.toString() + "\u0000" + original + "\u0000" + (fixed ?: "") + "\u0000" + d.street + "|" + d.district + "|" + d.city + "|" + d.state
+        val ck = Memory.gen.toString() + "\u0000" + original + "\u0000" + (fixed ?: "") + "\u0000" + d.street + "|" + d.district + "|" + d.city + "|" + d.state + "|" + d.ocr
         synchronized(this) { cache[ck] }?.let { return it }
         val n = normalizeNow(ctx, d, original, fixed)
         synchronized(this) { if (cache.size > 5000) cache.clear(); cache[ck] = n }
@@ -122,7 +114,10 @@ object Organizer {
 
     private fun normalizeNow(ctx: Context, d: Delivery, original: String, fixed: String?): Norm {
         val raw = fixed ?: original
-        val parts = raw.split(Regex("\\s*,\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
+        // corrigido por você: rua, número, complemento, bairro, cidade e estado em campos separados
+        val typedByUser = fixed?.split('\t')?.takeIf { it.size == 6 }
+        val parts = typedByUser?.let { listOf(it.take(3).joinToString(" "), it[3], it[4], it[5]) }
+            ?: raw.split(Regex("\\s*,\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
         val useParts = fixed != null
         val state = (if (useParts) "" else d.state).ifBlank { parts.lastOrNull() ?: "" }
         // marca-d'água lida junto (leitura por foto): bairro e cidade não têm números
@@ -130,54 +125,40 @@ object Organizer {
         val district = Clean.place((if (useParts) "" else d.district).ifBlank { if (parts.size >= 4) parts[parts.size - 3] else "" })
         val first0 = if (parts.size >= 4) parts.dropLast(3).joinToString(" ") else parts.take(maxOf(1, parts.size - 2)).joinToString(" ")
         val first = if (useParts) first0 else Clean.first(first0)
-
-        val toks = first.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
-        val street = mutableListOf<String>()
-        var i = 0
-        while (i < toks.size) {
-            val t = toks[i]; val tl = plain(t).trim('.')
-            // "Rua 25 de Março": número seguido de "de" no começo faz parte do nome
-            val streetNumber = NUM.matches(t) && street.size <= 1 && plain(toks.getOrNull(i + 1) ?: "") in setOf("de", "do", "da")
-            if (NUM.matches(t) && !streetNumber) break
-            if (tl in COMP && street.isNotEmpty()) break
-            street += t; i++
-        }
-        var number = ""
-        val comp = mutableListOf<String>()
-        var afterKeyword = false
-        for (t in toks.drop(i)) {
-            val tl = plain(t).trim('.', ':')
-            when {
-                tl in COMP -> { comp += t; afterKeyword = true }
-                NUM.matches(t) -> {
-                    // número logo depois de "casa/bl/ap/quadra..." é complemento; o primeiro número "solto" é a casa
-                    if (!afterKeyword && number.isEmpty()) number = t.trimStart('0').ifEmpty { "0" } else comp += t
-                    afterKeyword = false
-                }
-                else -> { comp += t; afterKeyword = t.length <= 2 }
-            }
-        }
+        val toks = AddressParser.words(first)
+        val parsed = AddressParser.parse(first)
+        val street = typedByUser?.get(0)?.split(' ')?.filter { it.isNotEmpty() } ?: parsed.street
+        val number = typedByUser?.get(1)?.let { AddressParser.cleanNumber(it.trim()) } ?: parsed.number
+        val comp = typedByUser?.get(2)?.split(' ')?.filter { it.isNotEmpty() } ?: parsed.comp
         fun prettyOf(ws: List<String>) = ws.mapIndexed { k, w ->
             val wl = plain(w).trim('.')
             when {
                 k == 0 && wl in TYPES -> TYPES.getValue(wl)
-                k > 0 && wl in TITLES -> TITLES.getValue(wl)
-                k > 0 && wl in SMALL -> wl
+                wl in TITLES -> TITLES.getValue(wl)
+                k > 0 && wl in SMALL && k < ws.size - 1 -> wl
                 else -> cap(w.trim('.'))
             }
         }.joinToString(" ")
         val pretty = prettyOf(street)
-        val condo = (CONDO.find(toks.drop(i).joinToString(" ")) ?: CONDO.find(first))?.groupValues?.get(2)?.let { plain(it).trim() } ?: ""
+        val condo = (CONDO.find(comp.joinToString(" ")) ?: CONDO.find(first))?.groupValues?.get(2)?.let { plain(it).trim() }
+            // "Condomínio Bloco 2": "bloco" não é nome de condomínio
+            ?.takeUnless { c -> c.split(' ').all { it in CONDO_NOT_NAME || it.length == 1 } } ?: ""
         // memória: usa o nome completo já conhecido da rua; aprende nomes completos novos
         val rawKey = streetKey(pretty)
         val known = Memory.knownStreet(ctx, rawKey)
         val typed = plain(pretty.substringBefore(' ')) in TYPE_NAMES
-        if (known == null && typed) Memory.learnStreet(ctx, rawKey, pretty)
-        val finalStreet = known ?: pretty
+        // só aprende do texto exato ou do que você corrigiu, nunca de foto; entre duas escritas iguais, fica a com acentos
+        fun accents(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).length - x.length
+        if (typed && (!d.ocr || fixed != null) && (known == null || streetKey(known) != rawKey || (sameType(known, pretty) && accents(pretty) > accents(known))))
+            Memory.learnStreet(ctx, rawKey, pretty)
+        // a memória completa e arruma a escrita, mas nunca troca o tipo (Avenida -> Rua), nem uma rua lida
+        // direto por outra parecida, nem o que você corrigiu à mão
+        val useKnown = known != null && fixed == null && (d.ocr || streetKey(known) == rawKey) && (!typed || sameType(known, pretty))
+        val finalStreet = if (useKnown) known!! else pretty
         // "1900, Estrada Pirajussara…": não muda nada sozinho, só sugere (você confirma na parada)
         var suggest = ""
-        if (toks.size >= 3 && NUM.matches(toks[0]) && plain(toks[1]).trim('.') in TYPES) {
-            val ws = toks.drop(1).takeWhile { !NUM.matches(it) && plain(it).trim('.') !in COMP }
+        if (toks.size >= 3 && AddressParser.isNumber(toks[0]) && plain(toks[1]).trim('.') in TYPES) {
+            val ws = toks.drop(1).takeWhile { !AddressParser.isNumber(it) && plain(it).trim('.') !in COMP }
             var name = prettyOf(ws); var used = ws.size
             for (k in ws.size downTo 2) {
                 val kn = Memory.knownStreet(ctx, streetKey(prettyOf(ws.take(k))))
@@ -186,19 +167,28 @@ object Organizer {
             val rest = (ws.drop(used) + toks.drop(1 + ws.size)).joinToString(" ")
             suggest = name + "|" + toks[0].trimStart('0').ifEmpty { "0" } + "|" + rest
         }
-        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), number, comp.joinToString(" "), condo, canonicalDistrict(ctx, district), city, state, suggest)
+        return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), if (finalStreet.isBlank() && suggest.isNotEmpty()) "" else number,      // "326, Rua X": sem repetir o 326
+             comp.joinToString(" "), condo, canonicalDistrict(ctx, district), city, state, suggest)
     }
 
-    private fun streetKey(street: String) = plain(street).replace('-', ' ').split(' ')
-        .filter { it.isNotBlank() && it !in SMALL && it !in TYPE_NAMES }.joinToString(" ")
+    private fun streetKey(street: String): String {
+        val all = plain(street).replace('-', ' ').split(' ').filter { it.isNotBlank() }
+        // só a primeira palavra é tipo: "Rua Parque do Sol" não é "Rua do Sol"
+        val w = if (all.size > 1 && all[0] in TYPE_NAMES) all.drop(1) else all
+        return w.filter { it !in SMALL }.ifEmpty { w }.joinToString(" ")
+    }
+
+    private fun kindPair(key: String, a: String?, b: String?) = key + "|" + listOf(a ?: "", b ?: "").sorted().joinToString("|")
+    private fun typeOf(street: String) = plain(street.substringBefore(' ')).takeIf { it in TYPE_NAMES }
+    /** Falso só quando os dois têm tipo escrito e são diferentes (Rua x Avenida). */
+    private fun sameType(a: String, b: String): Boolean { val x = typeOf(a); val y = typeOf(b); return x == null || y == null || x == y }
 
     // ---------------------------------------------------------------- agrupador
 
-    private fun sameStreet(a: Norm, b: Norm): Boolean {
+    /** Só o mesmo nome junta sozinho; nome parecido vira pergunta. [sameKinds]: ruas em que você já disse que Rua/Estrada/Avenida é a mesma. */
+    private fun sameStreet(a: Norm, b: Norm, sameKinds: Set<String>): Boolean {
         val x = a.skey.replace(" ", ""); val y = b.skey.replace(" ", "")
-        if (x == y) return x.isNotEmpty()
-        if (kotlin.math.abs(x.length - y.length) > 4) return false
-        return Same.ratio(x, y) >= 0.88
+        return x.isNotEmpty() && x == y && (sameType(a.street, b.street) || kindPair(x, a.kind, b.kind) in sameKinds)
     }
 
     // rua + número é o que importa; cidade só separa quando as duas estão limpas e são bem diferentes
@@ -212,8 +202,12 @@ object Organizer {
         val merges = prefs.getStringSet("juntar", emptySet())!!.mapNotNull { it.split("§").takeIf { p -> p.size == 2 } }
         val reviewed = prefs.getStringSet("revisado", emptySet())!!
         val separate = prefs.getStringSet("separar", emptySet())!!
+        val sameKinds = prefs.getStringSet("tipo_igual", emptySet())!!
 
-        val norms = list.map { normalize(ctx, it) }
+        // se aprendeu rua nova, repete: o resultado não depende da ordem da lista
+        val gen = Memory.gen
+        val norms = list.map { normalize(ctx, it) }.let { n -> if (Memory.gen == gen) n else list.map { normalize(ctx, it) } }
+        fun split(n: Norm) = n.place in separate || n.plainPlace in separate
         Memory.save(ctx)
         val parent = IntArray(norms.size) { it }
         fun find(x: Int): Int { var r = x; while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }; return r }
@@ -221,30 +215,29 @@ object Organizer {
 
         // só compara quem tem chance: mesmo número, ou os dois com condomínio (resultado igual, muito mais rápido)
         for (bucket in norms.indices.filter { norms[it].number.isNotEmpty() }.groupBy { norms[it].number }.values) {
+            // "São João, 100" sem tipo, com Rua E Avenida São João 100 na lista: não dá para saber qual é, então pergunta
+            val kinds = bucket.groupBy { norms[it].skey.replace(" ", "") }.mapValues { (_, v) -> v.mapNotNull { norms[it].kind }.toSet() }
+            fun unclear(i: Int, j: Int): Boolean {
+                val k = kinds[norms[i].skey.replace(" ", "")].orEmpty().toList()
+                return (norms[i].kind == null) != (norms[j].kind == null) && k.size > 1 && k.any { p -> k.any { q -> p != q && kindPair(norms[i].skey.replace(" ", ""), p, q) !in sameKinds } }
+            }
             for (x in bucket.indices) for (y in 0 until x) {
                 val i = bucket[x]; val j = bucket[y]
-                if (find(i) == find(j)) continue
-                if (sameCity(norms[i], norms[j]) && sameStreet(norms[i], norms[j])) union(i, j)
+                if (find(i) == find(j) || unclear(i, j)) continue
+                // separado por você: grafias diferentes não voltam a se juntar sozinhas
+                if (norms[i].place != norms[j].place && (split(norms[i]) || split(norms[j]))) continue
+                if (sameCity(norms[i], norms[j]) && sameStreet(norms[i], norms[j], sameKinds)) union(i, j)
             }
         }
-        val withCondo = norms.indices.filter { norms[it].condo.isNotEmpty() && norms[it].place !in separate }
-        for (x in withCondo.indices) for (y in 0 until x) {
-            val i = withCondo[x]; val j = withCondo[y]
-            val a = norms[i]; val b = norms[j]
-            if (find(i) == find(j)) continue
-            if (Same.ratio(a.condo.replace(" ", ""), b.condo.replace(" ", "")) < 0.85) continue
-            if (sameCity(a, b) && sameStreet(a, b)) union(i, j)
-        }
+        // sem número: só junta se o endereço inteiro for idêntico
+        norms.indices.filter { norms[it].number.isEmpty() && !list[it].partial && list[it].raw.isNotBlank() }.groupBy { norm(list[it].raw) }.values.forEach { g -> g.drop(1).forEach { union(it, g[0]) } }
         // junções feitas à mão
         if (merges.isNotEmpty()) {
-            val byPlace = norms.indices.groupBy { norms[it].place }
+            val byPlace = norms.indices.groupBy { norms[it].place }; val old = norms.indices.groupBy { norms[it].plainPlace }
             for ((pa, pb) in merges) {
                 if (pa in separate || pb in separate) continue
-                val ia = byPlace[pa]?.firstOrNull() ?: continue
-                val ib = byPlace[pb]?.firstOrNull() ?: continue
-                byPlace[pa]!!.forEach { union(it, ia) }
-                byPlace[pb]!!.forEach { union(it, ia) }
-                union(ia, ib)
+                val ga = byPlace[pa] ?: old[pa] ?: continue; val gb = byPlace[pb] ?: old[pb] ?: continue
+                (ga + gb).forEach { union(it, ga[0]) }
             }
         }
 
@@ -267,11 +260,20 @@ object Organizer {
             // número representativo: o que tem mais pacotes no grupo
             val number = clients.filter { it.second.number.isNotEmpty() }
                 .groupBy { it.second.number }.maxByOrNull { (_, v) -> v.sumOf { it.first.count.coerceAtLeast(1) } }?.key ?: ""
-            val rep = clients.firstOrNull { it.second.number == number }?.second ?: clients[0].second
+            // de preferência, o endereço lido direto da tela (sem foto e completo)
+            fun exact(d: Delivery) = !d.ocr && !d.partial
+            // nome escrito de jeitos diferentes ("Estrada X", "Rua X", "X"): vale o mais usado, de preferência com o tipo
+            val main = clients.filter { it.second.number == number }.groupingBy { it.second.street }.eachCount()
+                .maxWithOrNull(compareBy({ typeOf(it.key) != null }, { it.value }, { it.key }))?.key
+            val repClient = clients.firstOrNull { it.second.number == number && it.second.street == main && exact(it.first) }
+                ?: clients.firstOrNull { it.second.number == number && exact(it.first) }
+                ?: clients.firstOrNull { it.second.number == number } ?: clients[0]
+            val rep = repClient.second
+            val ownPlace = exact(repClient.first)      // cidade lida direto vale, mesmo diferente da maioria
             val ok = clients.all { clientKey(it.first) in reviewed }
             val dist = clients.map { trusted(it.second.district) }.firstOrNull { it.isNotEmpty() } ?: ""
-            val city = rep.city.takeIf { it.isNotBlank() && Same.ratio(plain(it).filter(Char::isLetter), plain(cityMain).filter(Char::isLetter)) >= 0.75 } ?: cityMain.ifBlank { rep.city }
-            val uf = stateMain.ifBlank { rep.state }
+            val city = rep.city.takeIf { ownPlace && it.length >= 3 } ?: rep.city.takeIf { it.isNotBlank() && Same.ratio(plain(it).filter(Char::isLetter), plain(cityMain).filter(Char::isLetter)) >= 0.75 } ?: cityMain.ifBlank { rep.city }
+            val uf = rep.state.takeIf { ownPlace && it.isNotBlank() } ?: stateMain.ifBlank { rep.state }
             Stop(rep.street, number, dist, city, uf, clients, if (ok) null else review(clients, rep, number))
         }.sortedWith(compareBy({ plain(it.district) }, { plain(it.street) }, { it.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }))
     }
@@ -285,7 +287,7 @@ object Organizer {
             clients.any { it.second.suggest.isNotEmpty() } -> "Número antes do nome da rua — confira a sugestão"
             clients.any { (d, n) -> d.ocr && suspiciousNumber(n.number) } -> "Número lido por foto pode estar errado — confira"
             number.isEmpty() -> "Sem número da casa — confira"
-            numbers.size > 1 -> "Juntado por condomínio (nº ${numbers.joinToString(" e ")})"
+            numbers.size > 1 -> "Números juntados: ${numbers.joinToString(" e ")}"
             plain(rep.street.substringBefore(' ')) !in TYPE_NAMES -> "Confira o tipo da rua (Rua, Avenida…)"
             else -> null
         }
@@ -300,6 +302,10 @@ object Organizer {
         val pa = a.places.first(); val pb = b.places.first()
         set += "$pa§$pb"
         sep -= a.places; sep -= b.places
+        // "Rua X" e "Estrada X", mesmo número: você confirmou que é a mesma rua, então vale para todos os números dela
+        val keys = a.clients.map { it.second.skey.replace(" ", "") }.toSet() intersect b.clients.map { it.second.skey.replace(" ", "") }.toSet()
+        if (a.number == b.number && !sameType(a.street, b.street))
+            p.edit().putStringSet("tipo_igual", p.getStringSet("tipo_igual", emptySet())!!.toMutableSet().apply { addAll(keys.filter { it.isNotEmpty() }.map { kindPair(it, typeOf(a.street), typeOf(b.street)) }) }).apply()
         p.edit().putStringSet("juntar", set).putStringSet("separar", sep).apply()
     }
 
@@ -344,7 +350,10 @@ object Organizer {
                     out += Suggestion(sa, sb, "Mesmo número, rua escrita diferente") to streetR
                 // mesma rua e mesmo número que não juntaram sozinhos (descrição/bairro diferentes)
                 streetR >= 0.88 && sa.number.isNotEmpty() && sa.number.equals(sb.number, true) && (sa.places + sb.places).none { it in separated } ->
-                    out += Suggestion(sa, sb, "Mesma rua e mesmo número, descrição diferente") to 1.2
+                    out += Suggestion(sa, sb, if (sameType(sa.street, sb.street)) "Mesmo número, nome da rua quase igual" else "Mesmo nome e número: é a mesma rua? O app lembra para os outros números") to 1.2
+                x == y && sa.number.isNotEmpty() && sb.number.isNotEmpty() && sa.number != sb.number && na.condo.isNotEmpty() && nb.condo.isNotEmpty() &&
+                    Same.ratio(na.condo.replace(" ", ""), nb.condo.replace(" ", "")) >= 0.85 ->
+                    out += Suggestion(sa, sb, "Mesmo condomínio, números diferentes") to 1.15
                 // "10" e "10D", "60" e "60B": mesmo número com letra
                 streetR >= 0.88 && sa.number.isNotEmpty() && sb.number.isNotEmpty() && !sa.number.equals(sb.number, true) &&
                     sa.number.filter(Char::isDigit) == sb.number.filter(Char::isDigit) ->
@@ -386,16 +395,19 @@ object Organizer {
         st.clients.forEach { (d, n) ->
             val original = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
             val comp = if (n.suggest.isNotEmpty()) n.suggest.split('|').getOrElse(2) { "" } else n.comp
-            val first = listOf(street.trim(), number.trim(), comp).filter { it.isNotBlank() }.joinToString(" ")
-            Memory.correct(ctx, original, listOf(first, n.district, n.city, n.state).joinToString(","))
+            Memory.correct(ctx, original, listOf(street, number, comp, n.district, n.city, n.state).joinToString("\t") { it.replace('\t', ' ').trim() })
         }
     }
 
     /** Separa a parada: cada número volta a ser uma parada própria (desfaz condomínio e junções à mão). */
     fun separate(ctx: Context, s: Stop) {
         val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
-        val set = p.getStringSet("juntar", emptySet())!!.filterNot { m -> s.places.any { m.contains(it) } }.toSet()
+        val set = p.getStringSet("juntar", emptySet())!!.filterNot { m -> m.split("§").any { it in s.places } }.toSet()
         val sep = p.getStringSet("separar", emptySet())!!.toMutableSet().apply { addAll(s.places) }
-        p.edit().putStringSet("juntar", set).putStringSet("separar", sep).apply()
+        // desfaz também o "é a mesma rua" (Rua/Estrada), se era isso que juntava
+        val kinds = s.clients.mapNotNull { typeOf(it.second.street) }.toSet()
+        val same = p.getStringSet("tipo_igual", emptySet())!!.toMutableSet()
+        if (kinds.size > 1) { val ks = s.clients.map { it.second.skey.replace(" ", "") + "|" }.toSet(); same.removeAll { p -> ks.any { p.startsWith(it) } } }
+        p.edit().putStringSet("juntar", set).putStringSet("separar", sep).putStringSet("tipo_igual", same).apply()
     }
 }

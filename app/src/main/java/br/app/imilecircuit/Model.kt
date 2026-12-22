@@ -16,7 +16,9 @@ data class Delivery(
     /** true = o endereço não foi lido inteiro (fica marcado para conferir; nunca é descartado). */
     val partial: Boolean = false,
     /** true = endereço lido por foto (pode ter erro de leitura); números estranhos vão para revisão. */
-    val ocr: Boolean = false
+    val ocr: Boolean = false,
+    /** Dia em que a entrega foi lida (aaaa-mm-dd): o ganho fica nesse dia. */
+    val day: String = ""
 ) {
     val line1: String
         get() = buildString {
@@ -28,7 +30,7 @@ data class Delivery(
 
 fun norm(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
-        .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        .lowercase().replace(Regex("[^\\p{L}\\p{N}]+|[ºª]"), " ").replace(Regex(" +"), " ").trim()
 
 /**
  * Limpeza da leitura por foto: tira pedaços da marca-d'água do app de entregas
@@ -61,7 +63,16 @@ object Clean {
         .replace(Regex("(\\p{L}{2,})(\\d)"), "$1 $2")
 
     /** Rua/número/complemento: tira só a marca-d'água e separa o que veio grudado. */
-    fun first(s: String): String = unglue(s.split(' ').filterNot { junk(it) }.joinToString(" "))
+    private val EXTRA = listOf(
+        Regex("(\\b(tel|cel|whats|whatsapp|fone)\\.?:?\\s*)?(\\(?\\b\\d{2}\\)?\\s*)?(?<!\\d{3})9\\d{4}-?\\d{4}\\b", RegexOption.IGNORE_CASE) to " ",                    // celular: "11 98765-4321"
+        Regex("(\\(?\\b\\d{2}\\)?\\s*)?\\b[2-5]\\d{3}-\\d{4}\\b") to " ",               // telefone fixo
+        Regex("(\\bcep:?\\s*)?\\b\\d{5}-?\\d{3}\\b", RegexOption.IGNORE_CASE) to " ",     // CEP
+        Regex("(?<=\\d)-(?=\\p{L}{2})|(?<=\\d)/(?=\\d)") to " ",                          // "340-ap 12", "100/102"
+        // "33 A": casa 33A. Não vale para "104,A casa", em que o A é só uma palavra
+        Regex("(\\d)[ ]+([A-Z])(?=\\s*$|\\s+(ap|apto|bl|bloco)\\b)") to "$1$2"
+    )
+
+    fun first(s: String): String = unglue(EXTRA.fold(s) { t, (r, to) -> r.replace(t, to) }.split(' ').filterNot { junk(it) }.joinToString(" "))
         .replace(Regex("\\s+"), " ").trim()
 
     /** Bairro e cidade não têm números: tira tudo que tiver dígito e separa palavras grudadas ("PauloSão"). */
@@ -81,6 +92,8 @@ object Address {
         "rio grande do sul" to "RS", "rondonia" to "RO", "roraima" to "RR", "santa catarina" to "SC",
         "sao paulo" to "SP", "sergipe" to "SE", "tocantins" to "TO"
     )
+
+    fun isState(s: String) = toUf(s.trim(' ', ',')) != null
 
     private fun toUf(s: String): String? {
         val n = norm(s)

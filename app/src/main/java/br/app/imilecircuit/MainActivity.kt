@@ -361,7 +361,7 @@ class MainActivity : Activity() {
         box.addView(howCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(Color.WHITE, 16, C.line), C.danger) { confirmClear() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
-        box.addView(label("Apaga as entregas e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), dp(8)) })
+        box.addView(label("Apaga os pacotes e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), dp(8)) })
         return scrollPage(box)
     }
 
@@ -745,6 +745,7 @@ class MainActivity : Activity() {
     private fun renderResumo() {
         resumoBody.removeAllViews()
         val pac = items.sumOf { it.count.coerceAtLeast(1) }
+        val pacToday = Gains.packages(this, todayKey())      // todas as rotas de hoje
         val condos = stops.count { it.clients.size > 1 }
         val hoods = stops.groupBy { norm(it.district) }.filterKeys { it.isNotEmpty() }
         val scanned = ScanStore.totalScanned(this)
@@ -792,7 +793,7 @@ class MainActivity : Activity() {
             if (parseMoney(priceInput.text.toString()) != price()) { settingPrice = true; priceInput.setText(want); settingPrice = false }
         }
         priceDay.text = "Você recebe por pacote hoje (" + SimpleDateFormat("EEEE", Locale("pt", "BR")).format(Date()) + ")"
-        priceSummary.text = if (price() > 0) "Hoje: $pac pacotes × ${money(price())} = ${money(pac * price())}" else "Digite o valor para calcular o ganho do dia"
+        priceSummary.text = if (price() > 0) "Hoje: $pacToday pacotes × ${money(price())} = ${money(pacToday * price())}" else "Digite o valor para calcular o ganho do dia"
 
         if ("bairros" in chosen && hoods.isNotEmpty()) {
             resumoBody.addView(section("Pacotes por bairro"))
@@ -830,9 +831,7 @@ class MainActivity : Activity() {
         // histórico (guarda até ~1 ano; um valor por pacote só)
         val today = ymd.format(Date())
         val hist = org.json.JSONObject(prefs.getString("historico", "{}")!!)
-        if (pac > 0) hist.put(today, org.json.JSONObject().put("pac", pac).put("paradas", stops.size).apply { if (price() > 0) put("valor", price()) })
-        hist.keys().asSequence().sortedDescending().toList().drop(400).forEach { hist.remove(it) }
-        prefs.edit().putString("historico", hist.toString()).apply()
+        if (price() > 0) hist.optJSONObject(today)?.put("valor", price())
         renderHistory(hist, today)
     }
 
@@ -898,6 +897,18 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
         if (requestCode == REQ_RESTORE && resultCode == RESULT_OK && uri != null) {
+            val saved = runCatching { Persist.savedAt(applicationContext, uri) }.getOrNull()
+            if (saved == null) { Toast.makeText(this, "Esse arquivo não é a memória do PackRota", Toast.LENGTH_LONG).show(); return }
+            val date = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR")).format(Date(saved))
+            val now = Memory.stats(this)
+            val losing = if (now.streets + now.corrections + now.merges == 0) "" else
+                "\n\nO que está no app agora será trocado: ${now.streets} ruas, ${now.corrections} correções, ${now.merges} junções e os ganhos registrados."
+            AlertDialog.Builder(this).setTitle("Restaurar esta cópia?").setMessage("Cópia de $date.$losing")
+                .setNegativeButton("Cancelar", null).setPositiveButton("Restaurar") { _, _ -> restoreFrom(uri) }.show()
+        }
+    }
+    private fun restoreFrom(uri: android.net.Uri) {
+        run {
             worker.execute {
                 val msg = runCatching { Persist.load(applicationContext, uri); "Memória restaurada ✓" }.getOrElse { "Não deu para restaurar: " + (it.message ?: "arquivo inválido") }
                 ui.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); refresh() }
@@ -923,7 +934,7 @@ class MainActivity : Activity() {
         // mostra o nome da rua da lista atual quando der; senão, o que foi guardado
         val names = HashMap<String, String>()
         stops.forEach { st -> st.clients.forEach { (_, n) -> names[n.place] = listOf(n.street, n.number).filter { it.isNotBlank() }.joinToString(", ") } }
-        fun nice(place: String) = names[place] ?: place.substringBefore('|').replaceFirstChar { it.uppercase() } + ", " + place.substringAfter('|')
+        fun nice(place: String) = names[place] ?: place.split('|').let { p -> (p.getOrElse(2) { "" } + " " + p[0]).trim().replaceFirstChar { it.uppercase() } + ", " + p.getOrElse(1) { "" } }
         val list = set.mapNotNull { it.split('§').takeIf { p -> p.size == 2 } }.map { (a, b) -> nice(a) to nice(b) }.sortedBy { it.first }
         sheet("Junções", if (list.isEmpty()) "Você ainda não juntou nenhuma parada." else "${list.size} junções — viram uma parada só no Excel",
             list.map { (a, b) -> SheetItem(a, "junto com $b", iconRes = R.drawable.ic_list, tint = C.ok) { memoryMenu() } }, searchable = true)
@@ -1014,7 +1025,7 @@ class MainActivity : Activity() {
             val d = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; background = rounded(C.soft, 16); setPadding(dp(14), dp(12), dp(14), dp(12))
                 addView(label(nice, 13.5f, C.deep, true))
-                if (o == null) addView(label("Sem entregas registradas neste dia.", 13f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
+                if (o == null) addView(label("Sem pacotes registrados neste dia.", 13f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
                 else {
                     val v = dayValue(k, o); val g = o.optInt("pac") * v
                     addView(label(if (g > 0) money(g) else "—", 24f, Color.parseColor("#0F7A4D"), true).apply { setPadding(0, dp(4), 0, 0) })
@@ -1025,8 +1036,10 @@ class MainActivity : Activity() {
         } ?: cal.addView(label("Toque num dia para ver ganho, pacotes e paradas.", 12.5f, C.mute).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) })
         if (hist.length() > 0) cal.addView(link("Limpar histórico") {
             AlertDialog.Builder(this).setTitle("Limpar histórico?")
-                .setMessage("Apaga os pacotes, paradas e ganhos dos dias anteriores. As entregas de hoje e o valor por pacote continuam.")
-                .setPositiveButton("Limpar") { _, _ -> prefs.edit().putString("historico", "{}").apply(); selDay = null; renderResumo() }
+                .setMessage("Apaga os pacotes, paradas e ganhos dos dias anteriores. Os pacotes de hoje e o valor por pacote continuam.")
+                .setPositiveButton("Limpar") { _, _ -> 
+                    val y = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, -1) }.time
+                    Gains.clearBefore(this, todayKey(), ymd.format(y)); selDay = null; refresh() }
                 .setNegativeButton("Cancelar", null).show()
         }.apply { setTextColor(C.danger) })
         historyBody.addView(cal)
@@ -1074,7 +1087,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val rev = stops.count { it.review != null } + sugs.size
             val done = ScanStore.totalScanned(this)
-            val ganho = pac * price()
+            val ganho = Gains.packages(this, todayKey()) * price()
             fun tile(ic: Int, value: String, cap: String, col: Int, tab: Int, last: Boolean) {
                 row.addView(LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; background = softCard(18, 6, touchable(rounded(Color.WHITE, 18), Color.argb(30, 47, 75, 255)))
@@ -1216,7 +1229,7 @@ class MainActivity : Activity() {
         val steps = listOf(
             "Ative a leitura (só na primeira vez) — o guia mostra cada toque.",
             "Toque em Abrir app de entregas e vá para a lista.",
-            "Na lista, toque na bolha do PackRota: ela vai ao topo, desce a lista sozinha e lê cada entrega.",
+            "Na lista, toque na bolha do PackRota: ela vai ao topo, desce a lista sozinha e lê cada pacote.",
             "Na guia Paradas, revise o que tem ⚠ e toque em Gerar Excel.",
             "Na guia Bipagem, confira os pacotes e escreva o número da parada em cada um."
         )
@@ -1325,7 +1338,7 @@ class MainActivity : Activity() {
             SheetItem("Separar", "Cada número vira uma parada", iconRes = R.drawable.ic_scan, tint = C.primary) { Organizer.separate(this, st); refresh() },
             SheetItem("Remover esta parada", "${st.clients.size} cliente(s), ${st.packages} pacote(s)", iconRes = R.drawable.ic_delete, tint = C.danger, titleColor = C.danger) {
                 AlertDialog.Builder(this).setTitle("Remover parada?").setMessage("${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
-                    .setPositiveButton("Remover") { _, _ -> Store.removeAll(this, st.clients.map { it.first }); refresh() }
+                    .setPositiveButton("Remover") { _, _ -> Store.removeAll(this, st.clients.map { it.first }); Gains.forget(this, st.clients.map { it.first }); ScanStore.forget(this, st.clients.map { ScanStore.clientKey(it.first) }); refresh() }
                     .setNegativeButton("Cancelar", null).show()
             }
         ))
@@ -1383,6 +1396,7 @@ class MainActivity : Activity() {
             val r = runCatching {
                 val list = Store.all(this)
                 val st = Organizer.stops(this, list)
+                Gains.record(this, st, Store.listId(this))
                 Triple(list, st, Organizer.suggestions(this, st))
             }.getOrNull()
             if (r != null && !pending) ui.post { if (!isFinishing && !isDestroyed) { items = r.first; stops = r.second; sugs = r.third; render() } }
@@ -1557,14 +1571,14 @@ class MainActivity : Activity() {
 
     private fun confirmClear() {
         if (items.isEmpty()) return
-        AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar as ${items.size} entregas capturadas.")
+        AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar os ${items.sumOf { it.count.coerceAtLeast(1) }} pacotes lidos.")
             .setPositiveButton("Apagar") { _, _ -> Store.clear(this); ScanStore.resetRound(this); refresh() }
             .setNegativeButton("Cancelar", null).show()
     }
 
     // ---------------- Excel ----------------
     private fun export() {
-        if (items.isEmpty()) { Toast.makeText(this, "Nenhuma entrega capturada ainda", Toast.LENGTH_SHORT).show(); return }
+        if (items.isEmpty()) { Toast.makeText(this, "Nenhum pacote lido ainda", Toast.LENGTH_SHORT).show(); return }
         val name = "circuit-paradas-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".xlsx"
         val mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         val rows = Xlsx.rows(stops)
@@ -1574,14 +1588,14 @@ class MainActivity : Activity() {
                 put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
             }
-            contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)?.let { uri ->
-                contentResolver.openOutputStream(uri)?.use { Xlsx.write(it, rows) }
-            }
+            val saved = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)?.let { uri ->
+                contentResolver.openOutputStream(uri)?.use { Xlsx.write(it, rows); true }
+            } ?: false
             val dir = File(cacheDir, "export").apply { mkdirs() }
             val f = File(dir, name)
             f.outputStream().use { Xlsx.write(it, rows) }
             val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-            Toast.makeText(this, "Salvo em Downloads: $name", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (saved) "Salvo em Downloads: $name" else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(send, "Enviar planilha para…"))

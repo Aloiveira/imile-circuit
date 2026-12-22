@@ -15,23 +15,27 @@ object Xlsx {
      * Uma linha por PARADA (prédio/casa), já organizada pelo Organizador:
      *  - Address Line 1: "Rua Francisco Caminhoa, 162"  (só rua e número: o Circuit acha certo)
      *  - Address Line 2: bairro
-     *  - Package Count e Notes: só o número de pacotes; nomes e apartamentos vão em Recipient Name
+     *  - Package Count e Notes: só o número de pacotes; os nomes vão em Recipient Name, sem complemento
      */
     fun rows(stops: List<Organizer.Stop>): List<List<String>> = stops.map { s ->
-        // quem recebe + apto/bloco (para não perder o complemento)
-        val who = s.clients.map { (d, n) ->
-            val extra = listOf(n.comp, if (n.number.isNotEmpty() && n.number != s.number) "nº ${n.number}" else "").filter { it.isNotBlank() }.joinToString(", ")
-            d.name.ifBlank { "?" } + if (extra.isNotEmpty()) " ($extra)" else ""
-        }.distinct()
+        // só os nomes: o complemento fica no app de entregas, o Excel leva rua e número
+        val who = s.clients.map { (d, n) -> d.name.ifBlank { "?" } + if (n.number.isNotEmpty() && n.number != s.number) " (nº ${n.number})" else "" }.distinct()
         listOf(
             s.title,
             s.district,
             s.city, s.state, "", "Brasil",
-            who.joinToString(" / ").take(400),
+            names(who),
             s.packages.toString(),
             // notas: só o número de pacotes, limpo (para você ajustar o contador do Circuit)
             s.packages.toString()
         )
+    }
+
+    /** Nomes inteiros até ~400 letras; num prédio grande, o resto vira "+12". */
+    private fun names(who: List<String>): String {
+        val out = StringBuilder(); var n = 0
+        for (w in who) { if (n > 0 && out.length + w.length > 390) break; if (n > 0) out.append(" / "); out.append(w); n++ }
+        return if (n < who.size) "$out / +${who.size - n}" else out.toString()
     }
 
     fun write(out: OutputStream, rows: List<List<String>>) {

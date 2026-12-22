@@ -28,7 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 object Persist {
     private const val FILE = "packrota-memoria.json"
     private val FILES = listOf("memoria", "organizador")
-    private val CONFIG_KEYS = setOf("historico", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "guia_visto")
+    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "guia_visto")
 
     private fun key(): SecretKeySpec =
         SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("PackRota·memória·v1·entregas".toByteArray()), "AES")
@@ -91,7 +91,7 @@ object Persist {
         val plain = body(ctx).toString()
         val hash = MessageDigest.getInstance("SHA-256").digest(plain.toByteArray()).joinToString("") { "%02x".format(it) }
         val p = ctx.getSharedPreferences("config", Context.MODE_PRIVATE)
-        if (!force && p.getString("persist_hash", "") == hash) return false
+        if (!force && p.getString("persist_hash", "") == hash && exists(ctx, p.getString("persist_uri", null))) return false
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(128, iv)) }
         val file = JSONObject().put("app", "PackRota").put("tipo", "memoria").put("versao", 1)
@@ -113,6 +113,15 @@ object Persist {
         }
         p.edit().putString("persist_uri", uri.toString()).putString("persist_hash", hash).putLong("persist_em", System.currentTimeMillis()).apply()
         return true
+    }
+
+    /** A cópia ainda está lá? (a pessoa pode ter apagado o arquivo em Download) */
+    private fun exists(ctx: Context, uri: String?) = uri != null && runCatching { ctx.contentResolver.openInputStream(Uri.parse(uri))!!.close(); true }.getOrDefault(false)
+
+    /** Data da cópia escolhida, ou null se o arquivo não for a memória do PackRota. */
+    fun savedAt(ctx: Context, uri: Uri): Long? {
+        val f = JSONObject(ctx.contentResolver.openInputStream(uri)!!.use { String(it.readBytes(), Charsets.UTF_8) })
+        return if (f.optString("app") == "PackRota" && f.optString("tipo") == "memoria") f.optLong("salvo") else null
     }
 
     /** Lê o arquivo escolhido e devolve a memória para o app. */

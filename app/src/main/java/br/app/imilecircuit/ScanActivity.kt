@@ -75,6 +75,7 @@ class ScanActivity : ComponentActivity() {
     @Volatile private var lastCode = ""
     @Volatile private var lastAt = 0L
     private var lastUnknown = ""
+    @Volatile private var otherSince = 0L
     private var unknownHits = 0
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -197,12 +198,15 @@ class ScanActivity : ComponentActivity() {
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
+            if (isFinishing || isDestroyed) return@addListener
+            runCatching {
             val provider = future.get()
             val pv = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
             val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
             analysis.setAnalyzer(executor) { analyze(it) }
             provider.unbindAll()
             camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, analysis)
+            }.onFailure { hint.text = "Não deu para abrir a câmera. Feche outros apps que usam a câmera e tente de novo." }
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -213,7 +217,15 @@ class ScanActivity : ComponentActivity() {
         val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
         barcodes.process(image)
             .addOnSuccessListener { list ->
-                val code = list.mapNotNull { it.rawValue?.trim() }.filter { it.length >= 6 }.maxByOrNull { it.length }
+                val codes = list.mapNotNull { it.rawValue?.trim() }.filter { it.length >= 6 && !it.startsWith("http", true) }
+                var code = ScanStore.packageCode(codes)
+                if (code != null) otherSince = 0L
+                else if (codes.isNotEmpty()) {
+                    // só o código comprido no quadro: espera o número do pacote aparecer antes de aceitar o outro
+                    val now = SystemClock.uptimeMillis()
+                    if (otherSince == 0L || now - otherSince > 5000) otherSince = now
+                    if (now - otherSince > 1800) code = codes.maxByOrNull { it.length }
+                }
                 if (code == null) { proxy.close(); return@addOnSuccessListener }
                 // o mesmo código parado na frente da câmera não conta de novo
                 if (code == lastCode && SystemClock.uptimeMillis() - lastAt < 3000) { proxy.close(); return@addOnSuccessListener }

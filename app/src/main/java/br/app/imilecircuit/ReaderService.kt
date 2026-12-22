@@ -61,8 +61,8 @@ class ReaderService : AccessibilityService() {
         private val BIDI = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]")
         private val NAME = Regex("^(.+?)\\s*[(（]\\s*(\\d{1,4})\\s*[)）]\\s*$")
         private val INLINE = Regex("^(.+?)\\s*[(（]\\s*(\\d{1,4})\\s*[)）]\\s+(.+,.+)$")
-        private val NOT_NAME = Regex("^(todos|pendente|entregue|conclu|falh|m[aã]o sobre|pedido|anormal|insucesso)", RegexOption.IGNORE_CASE)
-        private val TAG = Regex("^(LM|D2D|No\\s*Task|Notas|SLA|COD|\\d+([.,]\\d+)?\\s*km)\\b", RegexOption.IGNORE_CASE)
+        private val NOT_NAME = Regex("^((excedendo\\s+)?sla\\b|todos|pendente|entregue|conclu|falh|m[aã]o sobre|pedido|anormal|insucesso)", RegexOption.IGNORE_CASE)
+        private val TAG = Regex("^(LM|D2D|No\\s*Task|Notas|(Excedendo\\s+)?SLA|COD|\\d+([.,]\\d+)?\\s*km)\\b", RegexOption.IGNORE_CASE)
         private val WATERMARK = Regex("^(D?\\d{5,}|v?\\d+\\.\\d+(\\.\\d+)?|\\d{2,4}-\\d{1,2}(-\\d{1,2})?)$", RegexOption.IGNORE_CASE)
         private val ICON = Regex("^[(\\[{].{0,2}[)\\]}]?$|^.{0,2}[)\\]}]$|^[^\\p{L}\\d]+$")   // alfinete lido como "(e)", "(2", "©"...
         private val TOTAL = Regex("Total\\s*:?\\s*(\\d{1,5})", RegexOption.IGNORE_CASE)
@@ -78,9 +78,9 @@ class ReaderService : AccessibilityService() {
     private data class Word(val text: String, val r: Rect)
 
     /** Handler que nunca derruba o serviço: um erro numa tarefa não pode desligar a leitura nem a bolha. */
-    private class SafeHandler(l: Looper) : Handler(l) {
+    private class SafeHandler(l: Looper, val onError: () -> Unit = {}) : Handler(l) {
         override fun dispatchMessage(msg: android.os.Message) {
-            try { super.dispatchMessage(msg) } catch (t: Throwable) { lastDump = "erro: $t\n" + lastDump.take(4000) }
+            try { super.dispatchMessage(msg) } catch (t: Throwable) { lastDump = "erro: $t\n" + lastDump.take(4000); runCatching(onError) }
         }
     }
     private val main: Handler = SafeHandler(Looper.getMainLooper())
@@ -90,13 +90,27 @@ class ReaderService : AccessibilityService() {
     // estado da leitura
     // todo o trabalho pesado roda numa linha separada: a bolha nunca trava
     private val workerThread = android.os.HandlerThread("packrota-leitor").apply { start() }
-    private val worker: Handler = SafeHandler(workerThread.looper)
+    private val worker: Handler = SafeHandler(workerThread.looper) { stopScan("Leitura parada por erro — toque para reler") }
     @Volatile private var busy = false
     @Volatile private var scanning = false
+    /** Muda a cada leitura iniciada ou parada: um gesto ou espera da leitura antiga não continua dentro da nova. */
+    @Volatile private var scanId = 0
+    private fun alive(id: Int) = scanning && id == scanId
+    private var photos = 0
+    /**
+     * Comando de rolar do próprio app: anda 80% da lista na hora, sem animação (o gesto leva ~270 ms).
+     * Fica desligado até o fim da leitura se o app não aceitar ou se pular algum card.
+     */
+    private var commandScroll = true
+    private var justScrolled = false
+    /** Avisos sem atraso durante a leitura: a posição da lista chega na hora e a tela lida nunca é a anterior. */
+    private fun fastEvents(on: Boolean) = runCatching { serviceInfo = serviceInfo.apply { notificationTimeout = if (on) 0 else 200 } }
+    private fun freshScreen() { if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { clearCache() } }
+    /** Medição (só números, sem dados de clientes): adb logcat -s PackRota */
+    private fun trace(m: String) { android.util.Log.d("PackRota", "+${SystemClock.uptimeMillis() - scanStart}ms $m") }
     private var steps = 0
     private var sameCount = 0
     private var lastSig = ""
-    private var scanNew = 0
     private var pageRetry = 1
     private var prevSigSet: Set<String> = emptySet()
     private var recovering = false
@@ -104,13 +118,16 @@ class ReaderService : AccessibilityService() {
     private var overlapFixes = 0
     private var scanStart = 0L
     private var attempt = 1          // 1ª leitura; 2ª e 3ª são releituras automáticas (mais devagar)
-    private var passNew = 0
+    private var passSeen = 0         // entregas já vistas quando a tentativa começou
+    @Volatile private var scanDay: Int? = null    // "Tarefas de Hoje" no começo da leitura
     private var actionScrollWorks = false
     @Volatile private var total: Int? = null
     @Volatile private var lastScrollAt = 0L
     private val passive = Runnable {
-        if (!scanning && overlay != null) capture(allowOcr = false) { n ->
-            if (n > 0) ui { bubble?.flash(); say("+$n " + if (n == 1) "entrega" else "entregas") }
+        val before = Store.packages(this)
+        if (!scanning && overlay != null) capture(allowOcr = false) {
+            val n = Store.packages(this) - before
+            if (n > 0) ui { bubble?.flash(); say("+$n " + if (n == 1) "pacote" else "pacotes") }
         }
     }
 
@@ -206,7 +223,7 @@ class ReaderService : AccessibilityService() {
 
     override fun onDestroy() {
         running = false; if (instance === this) instance = null
-        scanning = false
+        scanning = false; Store.endRead(this)
         main.removeCallbacksAndMessages(null)
         worker.removeCallbacksAndMessages(null)
         workerThread.quitSafely()
@@ -257,7 +274,7 @@ class ReaderService : AccessibilityService() {
      * a área toda) e o nome "Fulano (1)" vem num pedaço separado dentro dele. Junta cada nome ao endereço do card.
      */
     private fun paired(nodes: List<TextNode>): List<Delivery> {
-        val addrs = nodes.filter { n -> !n.text.contains('\n') && n.text.count { it == ',' } >= 3 && NAME.find(n.text) == null && !TAG.containsMatchIn(n.text) }
+        val addrs = nodes.mapNotNull { n -> CardText.address(n.text)?.let { TextNode(it, n.r) } }
         if (addrs.isEmpty()) return emptyList()
         val out = mutableListOf<Delivery>()
         for (n in nodes) {
@@ -272,6 +289,10 @@ class ReaderService : AccessibilityService() {
         return out.distinctBy { norm(it.name) + "|" + norm(it.raw) }
     }
 
+    /** Endereço incompleto (sem estado, por exemplo): durante a leitura, guarda marcado para conferir em vez de descartar. */
+    private fun keep(addr: String, name: String, count: Int): Delivery? = Address.split(addr, name, count)
+        ?: if (scanning && addr.any { it.isDigit() } && addr.count { it.isLetter() } >= 8) Address.loose(addr, name, count) else null
+
     private fun direct(nodes: List<TextNode>): List<Delivery> {
         val out = mutableListOf<Delivery>()
         for (n in nodes) {
@@ -279,7 +300,7 @@ class ReaderService : AccessibilityService() {
             if (lines.size == 1) {
                 val m = INLINE.find(lines[0]) ?: continue
                 if (NOT_NAME.containsMatchIn(lines[0])) continue
-                Address.split(m.groupValues[3], m.groupValues[1].trim(), m.groupValues[2].toInt())?.let { out += it }
+                keep(m.groupValues[3], m.groupValues[1].trim(), m.groupValues[2].toInt())?.let { out += it }
                 continue
             }
             var i = 0
@@ -289,7 +310,7 @@ class ReaderService : AccessibilityService() {
                 val addr = mutableListOf<String>()
                 var j = i + 1
                 while (j < lines.size && !TAG.containsMatchIn(lines[j]) && NAME.find(lines[j]) == null) { addr += lines[j]; j++ }
-                Address.split(addr.joinToString(" "), m.groupValues[1].trim(), m.groupValues[2].toInt())?.let { out += it }
+                keep(addr.joinToString(" "), m.groupValues[1].trim(), m.groupValues[2].toInt())?.let { out += it }
                 i = maxOf(j, i + 1)
             }
         }
@@ -342,25 +363,33 @@ class ReaderService : AccessibilityService() {
         if (root == null || root.packageName?.toString() != deliveryPkg) { done(0); return }
         val nodes = textNodes(root)
         lastPageSig = signature(nodes)
-        TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
-        nodes.firstNotNullOfOrNull { CARDS_TOTAL.find(it.text.trim()) }?.let { totalCards = it.groupValues[1].toInt() }
+        val pageCards = nodes.firstNotNullOfOrNull { CARDS_TOTAL.find(it.text.trim()) }?.groupValues?.get(1)?.toInt()
+        if (scanning) {      // os totais valem para a leitura em andamento: passar por outra tela depois não os troca
+            if (pageCards != null) totalCards = pageCards
+            if (totalCards == null) TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
+        }
         readDayTotal(nodes)
         val found = (direct(nodes) + paired(nodes)).distinctBy { norm(it.name) + "|" + norm(it.raw) }
         val got = found.map { norm(it.name) }.toSet()
         val known = got + recentNames()
         val pendingNames = cards(nodes, null).filter { it.key !in known && norm(it.name) !in got }
-        val n0 = Store.add(this, found)
+        // depois da leitura, rolar à mão a mesma lista também completa a contagem
+        val sameList = pageCards != null && pageCards == totalCards && Store.seenSize() > 0
+        val n0 = Store.add(this, found, mark = scanning || sameList, passive = !scanning)
         ui { updateCount() }
         if (pendingNames.isEmpty() || !allowOcr) {
             // nada novo para ler por foto: rola a página inteira (rápido)
-            nextScrollPx = if (allowOcr && cards(nodes, null).isNotEmpty()) fullPage(root) else null
+            nextScrollPx = if (allowOcr && !commandScroll && cards(nodes, null).isNotEmpty()) fullPage(root) else null
             if (found.isNotEmpty()) lastDump = dump(nodes, emptyList(), found.map { "${it.name} (${it.count}) -> ${it.raw}  [direto]" })
             done(n0); return
         }
-        busy = true
+        busy = true; photos++; trace("foto: ${pendingNames.size} sem endereço, ${found.size} lidos direto")
+        // termina uma vez só, aconteça o que acontecer: a bolha volta a aparecer e a leitura segue
+        val ended = java.util.concurrent.atomic.AtomicBoolean(false)
+        val end = { n: Int -> if (ended.compareAndSet(false, true)) { busy = false; ui { overlay?.alpha = 1f }; worker.post { done(n0 + n) } } }
         ui {
             overlay?.alpha = 0f                  // só no modo reserva (OCR): a bolha não pode cobrir o texto
-            main.postDelayed({ shoot({ n -> worker.post { done(n0 + n) } }, 0, known) }, 60)
+            main.postDelayed({ guard(end) { shoot(end, 0, known) } }, 60)
         }
     }
 
@@ -375,10 +404,11 @@ class ReaderService : AccessibilityService() {
         return if (v.startsWith("$today|")) v.substringAfter('|').toIntOrNull() else null
     }
     private fun readDayTotal(nodes: List<TextNode>) {
+        // a aba "Coleta" também tem "Tarefas de Hoje", mas de retiradas: só vale a da aba Entrega
+        if (nodes.any { norm(it.text).startsWith("busca de retirada") }) return
         val label = nodes.firstOrNull { norm(it.text).startsWith("tarefas de hoje") } ?: return
-        // o número fica na mesma linha, à direita (ou no mesmo texto: "Tarefas de Hoje 65")
-        val inline = Regex("(\\d{1,5})\\s*$").find(label.text.substringBefore('\n'))?.groupValues?.get(1)?.toIntOrNull()
-        val n = inline ?: nodes.filter { it !== label && it.text.trim().matches(Regex("\\d{1,5}")) &&
+        // o número vem no mesmo texto ("Tarefas de Hoje\n114\n…" ou "Tarefas de Hoje 65") ou à direita, na mesma linha
+        val n = CardText.dayTotal(label.text) ?: nodes.filter { it !== label && it.text.trim().matches(Regex("\\d{1,5}")) &&
                 kotlin.math.abs(it.r.centerY() - label.r.centerY()) < label.r.height().coerceAtLeast(60) && it.r.left > label.r.left }
             .minByOrNull { it.r.left }?.text?.trim()?.toIntOrNull() ?: return
         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
@@ -401,9 +431,14 @@ class ReaderService : AccessibilityService() {
     /** Quando a página foi lida por foto: quanto rolar (px) para o próximo card aparecer inteiro. */
     @Volatile private var nextScrollPx: Int? = null
 
+    /** Um erro na foto não pode derrubar o serviço nem deixar a leitura presa. */
+    private fun guard(done: (Int) -> Unit, block: () -> Unit) {
+        try { block() } catch (t: Throwable) { lastDump = "erro na foto: $t\n" + lastDump.take(4000); done(0) }
+    }
+
     private fun shoot(done: (Int) -> Unit, tries: Int, skip: Set<String>) {
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-            override fun onSuccess(res: ScreenshotResult) {
+            override fun onSuccess(res: ScreenshotResult) = guard(done) {
                 overlay?.alpha = 1f
                 val root = rootInActiveWindow
                 val nodes = if (root != null && root.packageName?.toString() == deliveryPkg) textNodes(root) else emptyList()
@@ -411,12 +446,11 @@ class ReaderService : AccessibilityService() {
                 val hb = res.hardwareBuffer
                 val bmp = Bitmap.wrapHardwareBuffer(hb, res.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                 hb.close()
-                if (bmp == null) { busy = false; done(0); return }
-                process(bmp, nodes, list, skip, done)
+                if (bmp == null) done(0) else process(bmp, nodes, list, skip, done)
             }
 
             override fun onFailure(code: Int) {
-                if (tries < 4) main.postDelayed({ shoot(done, tries + 1, skip) }, 350)
+                if (tries < 4) main.postDelayed({ guard(done) { shoot(done, tries + 1, skip) } }, 350)
                 else { overlay?.alpha = 1f; busy = false; done(0) }
             }
         })
@@ -442,7 +476,7 @@ class ReaderService : AccessibilityService() {
         fun toScreen(b: Rect) = Rect((b.left / sx).toInt(), ((b.top + bandTop) / sy).toInt(), (b.right / sx).toInt(), ((b.bottom + bandTop) / sy).toInt())
 
         recognizer.process(InputImage.fromBitmap(crop, 0))
-            .addOnSuccessListener { text ->
+            .addOnSuccessListener { text -> guard(done) {
                 val lines = text.textBlocks.flatMap { it.lines }.filter { abs(it.angle) < 8f }
                 val oLines = lines.mapNotNull { l -> l.boundingBox?.let { OLine(l.text, toScreen(it)) } }
                 val words = lines.flatMap { l ->
@@ -476,11 +510,11 @@ class ReaderService : AccessibilityService() {
                     target.coerceIn((l.height() * 0.3).toInt(), l.height() - dp(8))
                 }
                 lastDump = dump(nodes, cards, read)
-                val n = Store.add(this, found)
+                val n = Store.add(this, found, mark = scanning)
                 updateCount()
                 busy = false
                 done(n)
-            }
+            } }
             .addOnFailureListener { busy = false; done(0) }
     }
 
@@ -549,89 +583,51 @@ class ReaderService : AccessibilityService() {
 
     private fun startScan() {
         if (scanning) { stopScan("Leitura parada"); return }
-        scanning = true; steps = 0; sameCount = 0; lastSig = ""; scanNew = 0; actionScrollWorks = false
-        attempt = 1; passNew = 0
-        pageRetry = 1; prevSigSet = emptySet(); recovering = false; rereads = 0; overlapFixes = 0; scanStart = SystemClock.uptimeMillis()
+        scanning = true; busy = false; val id = ++scanId; justScrolled = false; steps = 0; sameCount = 0; lastSig = ""; actionScrollWorks = false
+        attempt = 1; passSeen = 0; Store.beginRead(); scanDay = dayTotal()
+        pageRetry = 1; prevSigSet = emptySet(); recovering = false; rereads = 0; overlapFixes = 0; photos = 0; scanStart = SystemClock.uptimeMillis()
         seenTo = -1; gaps = 0; posCount = 0; posMaxY = 0; posTo = -1; posFrom = -1
+        commandScroll = true; fastEvents(true)
         total = null; totalCards = null      // a primeira página lê de novo o total da tela atual
         synchronized(this) { recent.clear() }
         bubble?.auto = true
         say("Indo para o topo…")
-        worker.post { goTop() }
+        worker.post { goTop(id) }
     }
 
     /** ↻ Reler: começa de novo do topo; só entram entregas que ainda não estão na lista (nada duplica). */
     private fun reread() {
-        if (scanning) { scanning = false; worker.removeCallbacksAndMessages(null) }
+        if (scanning) { scanning = false; scanId++; worker.removeCallbacksAndMessages(null) }
         busy = false
         startScan()
         say("Relendo do topo…")
     }
 
-    /** Fim da leitura com o total de pacotes de "Tarefas de Hoje" (e o Todos(59) como segunda conferência). */
-    private fun finishDay(day: Int, totC: Int?) {
-        val pac = Store.packages(this); val ent = Store.size(this)
-        val missing = pac < day || (totC != null && ent < totC)
-        if (missing && attempt < 3 && (attempt == 1 || passNew > 0)) {
-            attempt++; passNew = 0
-            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false; seenTo = -1
-            synchronized(this) { recent.clear() }
-            ui { say("Faltam ${maxOf(day - pac, (totC ?: 0) - ent)} — relendo (${attempt}ª tentativa)") }
-            worker.postDelayed({ goTop() }, 400)
-            return
-        }
-        val msg = when {
-            pac == day -> "Pronto! $pac de $day pacotes ✓ · $ent entregas"
-            pac > day -> "Leu $pac de $day pacotes — pode ter duplicada, confira em Paradas"
-            else -> "Faltaram ${day - pac} pacotes depois de $attempt tentativas — confira"
-        }
-        val secs = (SystemClock.uptimeMillis() - scanStart) / 1000
-        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras · buracos na rolagem: $gaps · $pac de $day pacotes (Tarefas de Hoje) · $ent de ${totC ?: "?"} entregas\n" + lastDump
-        stopScan(msg)
-        ui { bubble?.flash() }
-    }
-
-    /** Fim da leitura na tela "Todos(88)": confere pelo número de entregas. */
-    private fun finishCards(totC: Int) {
-        val ent = Store.size(this); val pac = Store.packages(this)
-        if (ent < totC && attempt < 3 && (attempt == 1 || passNew > 0)) {
-            attempt++; passNew = 0
-            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false; seenTo = -1
-            synchronized(this) { recent.clear() }
-            ui { say("Faltam ${totC - ent} — relendo (${attempt}ª tentativa)") }
-            worker.postDelayed({ goTop() }, 400)
-            return
-        }
-        val msg = when {
-            ent == totC -> "Pronto! $ent de $totC entregas ✓ · $pac pacotes"
-            ent > totC -> "Leu $ent de $totC entregas — pode ter duplicada, confira em Paradas"
-            else -> "Faltaram ${totC - ent} entregas depois de $attempt tentativas — confira"
-        }
-        val secs = (SystemClock.uptimeMillis() - scanStart) / 1000
-        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras · buracos na rolagem: $gaps · $ent de $totC entregas · $pac pacotes\n" + lastDump
-        stopScan(msg)
-        ui { bubble?.flash() }
-    }
+    /**
+     * O que foi lido agora x os totais da tela. A tela com total próprio ("Total: 254", concluídos) vale por ela mesma;
+     * na lista de pendentes, os pacotes vêm de "Tarefas de Hoje" e as entregas de "Todos(59)".
+     */
+    private fun tally() = Tally(Store.seenPackages(), Store.seenSize(), total ?: scanDay, totalCards)
 
     private fun stopScan(msg: String?) {
         if (!scanning) return
-        scanning = false
-        worker.removeCallbacksAndMessages(null)
+        worker.removeCallbacksAndMessages(null)      // antes de liberar: uma leitura nova não pode perder o começo
+        scanning = false; scanId++; Store.endRead(this); fastEvents(false)
         ui { bubble?.auto = false; msg?.let { say(it) } }
     }
 
     private fun inTarget(root: AccessibilityNodeInfo?) = root != null && root.packageName?.toString() == deliveryPkg
 
     /** Sobe até o topo o mais rápido possível. */
-    private fun goTop() {
-        if (!scanning) return
+    private fun goTop(id: Int) {
+        if (!alive(id)) return
         val root = rootInActiveWindow
         if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return }
         val list = biggestScrollable(root!!)
         var moved = 0
         if (list != null) {
             // várias páginas de uma vez, até o app dizer que não dá mais
-            while (scanning && moved < 400 && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            while (alive(id) && moved < 400 && list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
                 moved++
                 if (moved % 8 == 0) SystemClock.sleep(30)
             }
@@ -641,14 +637,14 @@ class ReaderService : AccessibilityService() {
             val sig = signatureNow()
             if (steps++ < 40 && sig != lastSig) {
                 lastSig = sig
-                swipe(up = false, fast = true) { worker.postDelayed({ goTop() }, 120) }
+                swipe(up = false, fast = true) { worker.postDelayed({ goTop(id) }, 120) }
                 return
             }
         }
         actionScrollWorks = moved > 0
         steps = 0; sameCount = 0; lastSig = ""
         ui { say("Lendo a lista…") }
-        settle { readPage() }
+        settle(id) { readPage(id) }
     }
 
     private fun signatureNow(): String {
@@ -657,26 +653,21 @@ class ReaderService : AccessibilityService() {
     }
 
     /** Lê a página e desce uma página. Repete até o fim. */
-    private fun readPage() {
-        if (!scanning) return
+    private fun readPage(id: Int) {
+        if (!alive(id)) return
         newPage()
-        capture { n ->
-            if (!scanning) return@capture
-            scanNew += n; passNew += n
-            val pac = Store.packages(this)
-            val tot = total; val totC = totalCards
-            val tent = if (attempt > 1) " (${attempt}ª tentativa)" else ""
-            val ent = Store.size(this)
-            val day = dayTotal()
-            ui { say(when {
-                day != null -> "Lendo… $pac de $day pacotes$tent"
-                tot != null -> "Lendo… $pac de $tot pacotes$tent"
-                totC != null -> "Lendo… $ent de $totC entregas$tent"
-                else -> "Lendo… $pac pacotes"
-            }) }
+        capture {
+            if (!alive(id)) return@capture
+            // releitura: assim que todas as entregas da lista apareceram, não precisa ir até o fim de novo
+            if (attempt > 1 && totalCards != null && !tally().missing) { finish(id); return@capture }
+            val msg = tally().progress(attempt)
+            trace("pagina $steps: ${Store.seenSize()} entregas · pos $posFrom-$posTo/$posCount")
+            ui { say(msg) }
             // 1) a tela ainda estava mudando? lê a mesma página de novo antes de rolar
             val sigNow = lastPageSig
-            if (pageRetry > 0 && signatureNow() != sigNow) { pageRetry--; rereads++; worker.postDelayed({ readPage() }, 120); return@capture }
+            if (pageRetry > 0 && signatureNow() != sigNow) { pageRetry--; rereads++; worker.postDelayed({ readPage(id) }, 120); return@capture }
+            // rolou, mas a tela ainda é a mesma e a lista não acabou: espera atualizar e lê de novo, sem rolar outra vez
+            if (justScrolled && sigNow == lastSig && !atListEnd()) { justScrolled = false; rereads++; worker.postDelayed({ freshScreen(); readPage(id) }, 150); return@capture }
             pageRetry = 1
             // (a volta automática "pulou cards?" saiu: dava alarme falso com card meio cortado e podia acionar o "puxar para atualizar")
             prevSigSet = sigNow.split('|').filter { it.isNotEmpty() }.toSet()
@@ -685,12 +676,12 @@ class ReaderService : AccessibilityService() {
             val sig = lastPageSig
             if (sig == lastSig) sameCount++ else sameCount = 0
             lastSig = sig
-            if (sameCount >= 2 || steps > 800) { finish(); return@capture }
+            if (sameCount >= 2 || steps > 800) { finish(id); return@capture }
             // posição informada pela lista: confere buraco entre páginas e para no último card
             if (posCount > 0 && posTo >= 0) {
-                if (seenTo >= 0 && posFrom > seenTo + 1) gaps++
+                if (seenTo >= 0 && posFrom > seenTo + 1) { gaps++; commandScroll = false }
                 seenTo = maxOf(seenTo, posTo)
-                if (steps > 1 && atListEnd() && SystemClock.uptimeMillis() - posAt < 3000) { finish(); return@capture }
+                if (steps > 1 && atListEnd() && SystemClock.uptimeMillis() - posAt < 3000 && (!tally().missing || sameCount >= 1)) { finish(id); return@capture }
             }
 
             val root = rootInActiveWindow
@@ -700,55 +691,63 @@ class ReaderService : AccessibilityService() {
             if (px != null && list != null) {
                 // endereço lido por foto: rola só até o próximo card não lido (nenhum card fica cortado para sempre)
                 val r = Rect().also { list.getBoundsInScreen(it) }
-                swipeBy(r, px) { settle { readPage() } }
+                swipeBy(r, px) { settle(id) { readPage(id) } }
                 return@capture
             }
+            val asked = SystemClock.uptimeMillis()
             val ok = list?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
             when {
-                ok -> { actionScrollWorks = true; settle { readPage() } }
+                ok -> { actionScrollWorks = true; justScrolled = true; arrived(id, asked) { readPage(id) } }
                 actionScrollWorks -> {
                     // o app disse que não dá para descer mais: fim da lista (lê mais uma vez por garantia)
-                    if (sameCount >= 1) finish() else settle { readPage() }
+                    if (sameCount >= 1) finish(id) else settle(id) { readPage(id) }
                 }
-                else -> swipe(up = true, fast = false) { settle { readPage() } }
+                else -> swipe(up = true, fast = false) { settle(id) { readPage(id) } }
             }
         }
     }
 
-    private fun finish() {
-        val totC = totalCards
-        val day = dayTotal()
-        if (day != null) { finishDay(day, totC); return }
-        if (total == null && totC != null) { finishCards(totC); return }
-        val pac = Store.packages(this)
-        val tot = total
-        // faltou pacote: relê do topo (só entra o que é novo), até 3 tentativas; para se uma tentativa não achar nada
-        if (tot != null && pac < tot && attempt < 3 && (attempt == 1 || passNew > 0)) {
-            attempt++; passNew = 0
-            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false
+    /** Fim da leitura: confere os totais; se faltou, relê do topo (até 3 tentativas; para se uma não achar nada a mais). */
+    private fun finish(id: Int) {
+        val t = tally()
+        if (t.missing && attempt < 3 && (attempt == 1 || t.cards > passSeen)) {
+            attempt++; passSeen = t.cards; commandScroll = false
+            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false; seenTo = -1
             synchronized(this) { recent.clear() }
-            ui { say("Faltam ${tot - pac} — relendo (${attempt}ª tentativa)") }
-            worker.postDelayed({ goTop() }, 400)
+            val msg = t.retry(attempt)
+            ui { say(msg) }
+            worker.postDelayed({ goTop(id) }, 400)
             return
         }
-        val msg = when {
-            tot == null -> "Pronto! $scanNew entregas novas"
-            pac == tot -> "Pronto! $pac de $tot pacotes ✓"
-            pac > tot -> "Leu $pac de $tot — pode ter duplicada, confira em Paradas"
-            else -> "Faltaram ${tot - pac} pacotes depois de $attempt tentativas — confira"
-        }
         val secs = (SystemClock.uptimeMillis() - scanStart) / 1000
-        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras de página · $overlapFixes correções de rolagem · $pac de ${tot ?: "?"}\n" + lastDump
+        lastDump = "medição: ${secs}s · $steps páginas · $attempt tentativa(s) · $rereads releituras · $photos fotos · buracos na rolagem: $gaps · ${t.packages} de ${t.packagesTotal ?: "?"} pacotes · ${t.cards} de ${t.cardsTotal ?: "?"} entregas · ${Store.packages(this)} pacotes na lista\n" + lastDump
+        val byPhoto = steps >= 3 && photos * 2 > steps      // sinal de que o app de entregas mudou o formato da tela
+        val msg = t.result(attempt, Organizer.stops(this, Store.seenItems()).size) + if (byPhoto) " · lido por foto, confira os endereços" else ""
+        if (!alive(id)) return
+        trace("fim: $msg · $steps páginas · $photos fotos · $rereads releituras")
         stopScan(msg)
-        ui { bubble?.flash() }
+        ui { updateCount(); bubble?.flash() }
+    }
+
+    /** Depois do comando de rolar: segue assim que o app avisa que a lista andou (e a tela assentou um instante). */
+    private fun arrived(id: Int, asked: Long, then: () -> Unit) {
+        lateinit var check: Runnable
+        check = Runnable {
+            if (!alive(id)) return@Runnable
+            val now = SystemClock.uptimeMillis()
+            val quiet = if (attempt > 1) 120 else 40
+            if ((lastScrollAt >= asked && now - lastScrollAt >= quiet) || now - asked > 600) { freshScreen(); then() }
+            else worker.postDelayed(check, 12)
+        }
+        worker.postDelayed(check, 20)
     }
 
     /** Espera a rolagem terminar: curto quando a lista para logo (normal), no máximo 0,6 s. */
-    private fun settle(then: () -> Unit) {
+    private fun settle(id: Int, then: () -> Unit) {
         val start = SystemClock.uptimeMillis()
         lateinit var check: Runnable
         check = Runnable {
-            if (!scanning) return@Runnable
+            if (!alive(id)) return@Runnable
             val now = SystemClock.uptimeMillis()
             val slow = if (attempt > 1) 2 else 1     // releitura: espera o app carregar os cartões
             if ((now - lastScrollAt > 90 * slow && now - start > 70 * slow) || now - start > 600 * slow) then()
@@ -794,7 +793,7 @@ class ReaderService : AccessibilityService() {
         val y1 = (list.bottom - dp(16)).toFloat()
         val y2 = (y1 - px - slop).coerceAtLeast((list.top + dp(8)).toFloat())
         val path = Path().apply { moveTo(x, y1); lineTo(x, y2) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 260L, true)
+        val stroke = GestureDescription.StrokeDescription(path, 0, 190L, true)
         val next = { worker.post { then() }; Unit }
         val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -860,14 +859,12 @@ class ReaderService : AccessibilityService() {
     private var snapping = false
 
     private fun updateCount() {
-        val totC = totalCards
-        val day = dayTotal()
-        if (day != null) {
-            countView?.text = Store.packages(this).toString(); countSub?.text = "de $day"
-        } else if (total == null && totC != null) {
-            countView?.text = Store.size(this).toString(); countSub?.text = "de $totC"
-        } else {
-            countView?.text = Store.packages(this).toString(); countSub?.text = total?.let { "de $it" } ?: "pacotes"
+        val t = tally()
+        when {
+            // nenhuma leitura feita ainda: mostra só o que está guardado, sem comparar com o total
+            !scanning && t.cards == 0 -> { countView?.text = Store.packages(this).toString(); countSub?.text = "pacotes" }
+            t.packagesTotal != null -> { countView?.text = t.packages.toString(); countSub?.text = "de ${t.packagesTotal}" }
+            else -> { countView?.text = t.packages.toString(); countSub?.text = "pacotes" }
         }
     }
 
