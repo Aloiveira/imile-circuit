@@ -98,9 +98,10 @@ class ScanActivity : ComponentActivity() {
     }
 
     private fun loadTargets() {
-        val stops = Organizer.stops(this, Store.all(this))
-        targets = stops.flatMapIndexed { i, st -> st.clients.map { (d, n) -> Target(ScanStore.clientKey(d), d, n, i + 1, st.title) } }
-        totalPackages = targets.sumOf { it.d.count.coerceAtLeast(1) }
+        val day = Day.load(this)
+        targets = day.route.flatMapIndexed { i, st -> st.clients.map { (d, n) -> Target(ScanStore.clientKey(d), d, n, i + 1, st.title) } } +
+            day.out.flatMap { st -> st.clients.map { (d, n) -> Target(ScanStore.clientKey(d), d, n, 0, st.title) } }      // 0 = fora do meu CEP
+        totalPackages = targets.filter { it.stopNo > 0 }.sumOf { it.d.qty }
         updateProgress()
     }
 
@@ -267,7 +268,11 @@ class ScanActivity : ComponentActivity() {
     }
 
     private fun report(t: Target, code: String) {
-        val needed = t.d.count.coerceAtLeast(1)
+        if (t.stopNo == 0) {
+            show(Kind.EXTRA, "!", t.stopTitle, clientLine(t), "Fora do meu CEP — não é da sua rota")
+            hint.text = "Separe este pacote"; pauseUntil = SystemClock.uptimeMillis() + 1500; return
+        }
+        val needed = t.d.qty
         if (ScanStore.alreadyScanned(this, code)) {
             show(Kind.REPEAT, "${t.stopNo}", t.stopTitle, clientLine(t), "Já bipado")
         } else {

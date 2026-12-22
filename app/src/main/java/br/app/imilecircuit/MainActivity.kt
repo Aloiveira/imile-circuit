@@ -328,7 +328,7 @@ class MainActivity : Activity() {
                     if (stops.isEmpty()) "Leia a lista na guia Painel" else "${stops.size} paradas · $rev com ⚠ · $sug possíveis junções")
             }
             2 -> {
-                val total = items.sumOf { it.count.coerceAtLeast(1) }
+                val total = stops.sumOf { it.packages }
                 val done = ScanStore.totalScanned(this)
                 big("$done de $total bipados", if (total == 0) "Leia a lista na guia Painel" else if (done >= total) "Todos os pacotes conferidos ✓" else "Faltam ${total - done} pacotes")
                 infoBox.addView(bar(if (total == 0) 0f else done.toFloat() / total, Color.parseColor("#4ADE80")).apply {
@@ -420,6 +420,17 @@ class MainActivity : Activity() {
         }
         head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, gradient(C.orange, C.orangeDeep, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { export() }.apply { lift(3) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun tool(text: String, ic: Int, act: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(8), dp(13), dp(8), dp(13)); isClickable = true
+            background = touchable(rounded(C.soft, 14), Color.argb(40, 47, 75, 255)); setOnClickListener { act() }
+            addView(icon(ic, C.primary, 20), LinearLayout.LayoutParams(dp(20), dp(20))); addView(label(text, 14f, C.primary, true).apply { setPadding(dp(8), 0, 0, 0) })
+        }
+        tools.addView(tool("Mapa e rota", R.drawable.ic_pin) { if (stops.isEmpty()) Toast.makeText(this, "Leia a lista na guia Painel primeiro", Toast.LENGTH_SHORT).show() else startActivity(Intent(this, MapActivity::class.java)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        tools.addView(tool("Meus CEPs", R.drawable.ic_settings) { cepSheet() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        head.addView(tools, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        checkLine = label("", 13f, C.ok, true).apply { setPadding(dp(4), dp(12), dp(4), 0); setLineSpacing(0f, 1.2f); setOnClickListener { if (day.out.isNotEmpty()) outSheet() } }
+        head.addView(checkLine)
         circuitLine = label("", 12.5f, C.primary, true).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(10), dp(8), dp(2)); setOnClickListener { toggleCircuit() } }
         head.addView(circuitLine); renderCircuitLine()
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
@@ -448,6 +459,61 @@ class MainActivity : Activity() {
             addFooterView(paradasEmpty, null, false)
             this.adapter = this@MainActivity.adapter
         }
+    }
+
+    private lateinit var checkLine: TextView
+    /** Conferência: paradas e pacotes na rota, o que ficou fora do CEP, e se tudo o que foi lido está em algum lugar. */
+    private fun renderCheck() {
+        val d = day
+        checkLine.visibility = if (d.items.isEmpty()) View.GONE else View.VISIBLE
+        checkLine.setTextColor(if (d.problem != null) C.danger else C.ok)
+        checkLine.text = d.problem?.let { "⚠ $it" } ?: ("✓ Conferido: ${Day.stops(d.route.size)} · ${Day.packs(d.packages)} na rota" +
+            if (d.out.isEmpty()) "" else "\n${Day.stops(d.out.size)} · ${Day.packs(d.outPackages)} fora do seu CEP · tocar para ver")
+    }
+
+    /** CEPs que a pessoa faz: um ou mais. Vazio = não separa nada. */
+    private fun cepSheet() {
+        val mine = Region.ceps(this)
+        sheet("Meus CEPs", if (mine.isEmpty()) "Escreva o começo do CEP que você faz. O que for de outro CEP é separado da rota, sem apagar." else "Paradas de outros CEPs são separadas da rota, sem apagar.",
+            listOf(SheetItem("Adicionar CEP", "Ex.: 05791 (vale para todos que começam assim)", iconRes = R.drawable.ic_pin, tint = C.primary) { askCep() }) +
+            mine.map { c -> SheetItem(if (c.length > 5) c.take(5) + "-" + c.drop(5) else c, "Tocar para remover", iconRes = R.drawable.ic_check, tint = C.ok) { Region.remove(this, c); refresh(); ui.postDelayed({ cepSheet() }, 250) } } +
+            (if (day.out.isEmpty()) emptyList() else listOf(SheetItem("Fora do meu CEP", "${Day.stops(day.out.size)} · ${Day.packs(day.outPackages)}", iconRes = R.drawable.ic_list, tint = C.orange) { outSheet() })) +
+            stops.mapNotNull { it.cep?.let { c -> "%08d".format(c).take(5) } }.groupingBy { it }.eachCount().filterKeys { k -> mine.none { it.startsWith(k) || k.startsWith(it) } }.entries.sortedByDescending { it.value }.map { (c, n) ->
+                SheetItem("$c na lista de hoje", "${Day.stops(n)} · tocar para adicionar", iconRes = R.drawable.ic_list, tint = C.mute) { Region.add(this, c); refresh(); ui.postDelayed({ cepSheet() }, 250) } })
+    }
+    private fun askCep() {
+        val e = android.widget.EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; hint = "05791" }
+        val box = LinearLayout(this).apply { setPadding(dp(22), 0, dp(22), 0); addView(e, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        AlertDialog.Builder(this).setTitle("Adicionar CEP").setMessage("De 5 a 8 números. Pode adicionar mais de um.").setView(box)
+            .setPositiveButton("Adicionar") { _, _ ->
+                val c = Region.clean(e.text.toString())
+                if (c == null) Toast.makeText(this, "CEP precisa ter de 5 a 8 números", Toast.LENGTH_LONG).show() else { Region.add(this, c); refresh(); ui.postDelayed({ cepSheet() }, 250) }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+    private fun outSheet() = sheet("Fora do meu CEP", "Não vão para o Excel nem contam no ganho. Toque para trazer de volta.", day.out.map { st ->
+        SheetItem(st.title, listOf(st.cepText.ifBlank { st.ceps.map { "%08d".format(it).take(5) }.distinct().joinToString("/") }, st.district, Day.packs(st.packages), st.clients.joinToString(", ") { it.first.name }).filter { it.isNotBlank() }.joinToString(" · "),
+            iconRes = R.drawable.ic_pin, tint = C.orange) { Region.keep(this, st, true); refresh(); Toast.makeText(this, "Voltou para a rota", Toast.LENGTH_SHORT).show() }
+    }, searchable = true)
+
+    /** Aumentar ou diminuir os pacotes, por cliente. A quantidade lida fica guardada para poder voltar. */
+    private fun quantitySheet(st: Organizer.Stop) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(6), dp(20), 0) }
+        val now = st.clients.map { it.first.qty }.toMutableList()
+        st.clients.forEachIndexed { i, (d, n) ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+            val num = label("${now[i]}", 20f, C.ink, true).apply { gravity = Gravity.CENTER }
+            fun step(t: String, by: Int) = label(t, 22f, C.primary, true).apply {
+                gravity = Gravity.CENTER; background = touchable(rounded(C.soft, 99), Color.argb(40, 47, 75, 255)); contentDescription = if (by > 0) "Aumentar" else "Diminuir"
+                setOnClickListener { now[i] = (now[i] + by).coerceIn(1, 999); num.text = "${now[i]}" }
+            }
+            r.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(label(d.name, 14.5f, C.ink, true)); addView(label(listOf(n.comp, "lido: ${d.count.coerceAtLeast(1)}").filter { it.isNotBlank() }.joinToString(" · "), 12f, C.mute)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(step("−", -1), LinearLayout.LayoutParams(dp(42), dp(42))); r.addView(num, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)); r.addView(step("+", 1), LinearLayout.LayoutParams(dp(42), dp(42)))
+            box.addView(r)
+        }
+        AlertDialog.Builder(this).setTitle("Pacotes desta parada").setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Salvar") { _, _ -> st.clients.forEachIndexed { i, (d, _) -> if (now[i] != d.qty) Store.setManual(this, d, now[i]) }; refresh() }
+            .setNeutralButton("Voltar ao lido") { _, _ -> st.clients.forEach { (d, _) -> Store.setManual(this, d, 0) }; refresh() }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     /** Lupa: procura em TODAS as paradas (rua, número, bairro, nome do cliente, complemento) e abre as opções. */
@@ -481,7 +547,7 @@ class MainActivity : Activity() {
 
     private fun renderBipagem() {
         scanBody.removeAllViews()
-        val total = items.sumOf { it.count.coerceAtLeast(1) }
+        val total = stops.sumOf { it.packages }
         val done = ScanStore.totalScanned(this)
         val c = card()
         c.addView(label("$done de $total pacotes bipados", 17f, C.ink, true))
@@ -746,7 +812,7 @@ class MainActivity : Activity() {
 
     private fun renderResumo() {
         resumoBody.removeAllViews()
-        val pac = items.sumOf { it.count.coerceAtLeast(1) }
+        val pac = stops.sumOf { it.packages }
         val pacToday = Gains.packages(this, todayKey())      // todas as rotas de hoje
         val condos = stops.count { it.clients.size > 1 }
         val hoods = stops.groupBy { norm(it.district) }.filterKeys { it.isNotEmpty() }
@@ -1060,7 +1126,7 @@ class MainActivity : Activity() {
         val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val hello = when { h < 12 -> "Bom dia"; h < 18 -> "Boa tarde"; else -> "Boa noite" }
         val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date()).replaceFirstChar { it.uppercase() }
-        val pac = items.sumOf { it.count.coerceAtLeast(1) }
+        val pac = stops.sumOf { it.packages }
         hallTop.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(16))
             addView(label("$hello! 👋", 22f, C.ink, true))
@@ -1304,7 +1370,7 @@ class MainActivity : Activity() {
                 r.addView(label(d.name.ifBlank { "—" } + if (extra.isNotBlank()) "  ·  $extra" else "", 13f, C.ink).apply {
                     setPadding(dp(6), 0, dp(6), 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                r.addView(label("${d.count.coerceAtLeast(1)}", 12f, red, true))
+                r.addView(label("${d.qty}", 12f, red, true))
                 list.addView(r)
             }
             card.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -1335,6 +1401,8 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Corrigido. O PackRota vai lembrar.", Toast.LENGTH_SHORT).show()
             }
         }
+        opts += SheetItem("Pacotes: ${st.packages}", "Aumentar ou diminuir a quantidade", iconRes = R.drawable.ic_box, tint = C.primary) { quantitySheet(st) }
+        if (Region.isKept(this, st)) opts += SheetItem("Separar de novo", "Está fora do seu CEP e foi trazida de volta", iconRes = R.drawable.ic_list, tint = C.orange) { Region.keep(this, st, false); refresh() }
         sheet("Parada $no", st.review?.let { "⚠ $it" } ?: st.title, opts + listOf(
             SheetItem("Corrigir endereço", "Rua e número; o app lembra da correção", iconRes = R.drawable.ic_pin, tint = C.orange) { correctStop(st) },
             SheetItem("Juntar com outra parada", "Mesmo prédio ou condomínio", iconRes = R.drawable.ic_list, tint = C.primary) { chooseMerge(st) },
@@ -1382,6 +1450,7 @@ class MainActivity : Activity() {
     // ---- cálculo em segundo plano: a tela nunca congela; toques seguidos viram um cálculo só
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private var day = Day(emptyList(), emptyList(), emptyList(), null)
     private var sugs: List<Organizer.Suggestion> = emptyList()
     @Volatile private var pending = false
     @Volatile private var running = false
@@ -1397,12 +1466,12 @@ class MainActivity : Activity() {
         while (pending) {
             pending = false
             val r = runCatching {
-                val list = Store.all(this)
-                val st = Organizer.stops(this, list)
-                Gains.record(this, st, Store.listId(this))
-                Triple(list, st, Organizer.suggestions(this, st))
+                val d = Day.load(this)
+                if (d.out.isNotEmpty()) Gains.forget(this, d.out.flatMap { s -> s.clients.map { it.first } })      // fora do CEP não conta no ganho
+                Gains.record(this, d.route, Store.listId(this))
+                d to Organizer.suggestions(this, d.route)
             }.getOrNull()
-            if (r != null && !pending) ui.post { if (!isFinishing && !isDestroyed) { items = r.first; stops = r.second; sugs = r.third; render() } }
+            if (r != null && !pending) ui.post { if (!isFinishing && !isDestroyed) { day = r.first; items = r.first.items; stops = r.first.route; sugs = r.second; render() } }
         }
         running = false
         if (pending) refresh()
@@ -1415,7 +1484,7 @@ class MainActivity : Activity() {
         val review = stops.count { it.review != null }
         shown = if (onlyReview) stops.filter { it.review != null } else stops
         statDeliveries.text = items.size.toString()
-        statPackages.text = items.sumOf { it.count.coerceAtLeast(1) }.toString()
+        statPackages.text = stops.sumOf { it.packages }.toString()
         statHoods.text = stops.size.toString()
         val direct = ReaderService.isEnabled(this)
         statusDot.background = rounded(if (direct) Color.parseColor("#4ADE80") else Color.argb(150, 255, 255, 255), 99)
@@ -1436,6 +1505,7 @@ class MainActivity : Activity() {
         chipReview.setTextColor(if (onlyReview) Color.WHITE else C.ink)
         paradasEmpty.text = if (onlyReview && stops.isNotEmpty()) "Nada para revisar. Tudo certo!" else "Nenhuma parada ainda. Use a guia Painel para ler a lista do app de entregas."
         paradasEmpty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        renderCheck()
         if (currentTab == 1) renderSuggestions()
         adapter.notifyDataSetChanged()
 
@@ -1574,8 +1644,8 @@ class MainActivity : Activity() {
 
     private fun confirmClear() {
         if (items.isEmpty()) return
-        AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar os ${items.sumOf { it.count.coerceAtLeast(1) }} pacotes lidos.")
-            .setPositiveButton("Apagar") { _, _ -> Store.clear(this); ScanStore.resetRound(this); refresh() }
+        AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar os ${items.sumOf { it.qty }} pacotes lidos.")
+            .setPositiveButton("Apagar") { _, _ -> Store.clear(this); Route.clear(this); ScanStore.resetRound(this); refresh() }
             .setNegativeButton("Cancelar", null).show()
     }
 
@@ -1596,7 +1666,10 @@ class MainActivity : Activity() {
         if (items.isEmpty()) { Toast.makeText(this, "Nenhum pacote lido ainda", Toast.LENGTH_SHORT).show(); return }
         val name = "circuit-paradas-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".xlsx"
         val mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        val rows = Xlsx.rows(stops)
+        // confere de novo com a lista guardada: a da tela pode estar atrasada
+        val now = Day.load(this)
+        if (now.problem != null) { AlertDialog.Builder(this).setTitle("Confira antes de enviar").setMessage(now.problem).setPositiveButton("Entendi", null).show(); refresh(); return }
+        val rows = Xlsx.rows(now.route)
         try {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -1610,7 +1683,7 @@ class MainActivity : Activity() {
             val f = File(dir, name)
             f.outputStream().use { Xlsx.write(it, rows) }
             val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-            Toast.makeText(this, if (saved) "Salvo em Downloads: $name" else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (saved) "${Day.stops(now.route.size)} · ${Day.packs(now.packages)}. Confira se o Circuit mostra o mesmo." else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             // direto no Circuit, se estiver ligado em Ajustes e ele aceitar; senão, o menu de sempre

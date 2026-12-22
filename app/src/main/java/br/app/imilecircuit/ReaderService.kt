@@ -49,7 +49,8 @@ class ReaderService : AccessibilityService() {
         @Volatile var running = false
         @Volatile var instance: ReaderService? = null
         /** Chamado ao abrir o app de entregas pelo PackRota: procura a janela por alguns segundos e mostra a bolha. */
-        fun wakeUp() { instance?.let { s -> s.main.post { s.wake(0) } } }
+        /** Chamado ao tocar em "Abrir app de entregas": a bolha volta, mesmo que tenha sido fechada no X. */
+        fun wakeUp() { instance?.let { s -> s.closed(false); s.main.post { s.wake(0) } } }
         @Volatile var lastDump = ""
 
         fun isEnabled(ctx: Context): Boolean {
@@ -150,7 +151,7 @@ class ReaderService : AccessibilityService() {
         running = true; instance = this
         deliveryPkg = prefsPkg()
         main.postDelayed(watchdog, 700)
-        if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null) showOverlay()
+        if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null && !isClosed()) showOverlay()
     }
 
     private fun prefsPkg() = getSharedPreferences("config", MODE_PRIVATE).getString("app_entregas", null)
@@ -195,12 +196,16 @@ class ReaderService : AccessibilityService() {
         if (overlay != null && overlay?.isAttachedToWindow == false && SystemClock.uptimeMillis() - overlayAt > 2000) { overlay = null; bubble = null; feedback = null; countView = null }
         val active = activeAppPackage() ?: return
         when {
-            active == target -> if (overlay == null) showOverlay()
+            active == target -> if (overlay == null && !isClosed()) showOverlay()
             active == packageName -> { stopScan(null); hideOverlay() }
             active.startsWith("com.android.systemui") || active.contains("inputmethod") || active.contains("keyboard") -> {}
             else -> { stopScan(null); hideOverlay() }
         }
     }
+
+    // X da bolha: fica fechada até você abrir o app de entregas pelo PackRota
+    private fun isClosed() = getSharedPreferences("config", MODE_PRIVATE).getBoolean("bolha_fechada", false)
+    private fun closed(on: Boolean) = getSharedPreferences("config", MODE_PRIVATE).edit().putBoolean("bolha_fechada", on).apply()
 
     private fun activeAppPackage(): String? {
         val app = runCatching {
@@ -911,6 +916,17 @@ class ReaderService : AccessibilityService() {
             setOnClickListener {
                 stopScan(null)
                 startActivity(Intent(this@ReaderService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(2) })
+        capsule.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = android.content.res.ColorStateList.valueOf(C.mute)
+            setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Fechar a bolha"
+            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 16, 21, 48))
+            isClickable = true
+            setOnClickListener {
+                stopScan(null); closed(true); hideOverlay()
+                android.widget.Toast.makeText(this@ReaderService, "Bolha fechada. Ela volta em PackRota → Abrir app de entregas.", android.widget.Toast.LENGTH_LONG).show()
             }
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(2) })
         root.addView(capsule, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))

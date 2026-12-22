@@ -23,7 +23,7 @@ object Xlsx {
         listOf(
             s.title,
             s.district,
-            s.city, s.state, "", "Brasil",
+            s.city, s.state, s.cepText, "Brasil",
             names(who),
             s.packages.toString(),
             // notas: só o número de pacotes, limpo (para você ajustar o contador do Circuit)

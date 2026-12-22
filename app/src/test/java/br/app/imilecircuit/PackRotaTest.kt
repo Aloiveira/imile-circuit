@@ -9,7 +9,7 @@ import org.junit.Before
 import org.junit.Test
 
 /** Preferências em memória, para testar as regras sem celular. */
-private class FakePrefs : SharedPreferences {
+internal class FakePrefs : SharedPreferences {
     val m = HashMap<String, Any?>()
     override fun getAll() = HashMap(m)
     override fun getString(k: String, d: String?) = m[k] as String? ?: d
@@ -35,7 +35,7 @@ private class FakePrefs : SharedPreferences {
         override fun apply() {}
     }
 }
-private class FakeCtx : ContextWrapper(null) {
+internal class FakeCtx : ContextWrapper(null) {
     val all = HashMap<String, FakePrefs>()
     override fun getSharedPreferences(n: String, mode: Int): SharedPreferences = all.getOrPut(n) { FakePrefs() }
     override fun getApplicationContext(): Context = this
@@ -48,7 +48,7 @@ class PackRotaTest {
     private fun stops(vararg l: Delivery) = Organizer.stops(ctx, l.toList())
     private fun titles(vararg a: String) = a.map { stops(d("Ana", it + tail)).single().title }
 
-    @Before fun clean() { Memory.reload(); Organizer.invalidate(); Store.clear(ctx); ctx.all.clear(); Store.beginRead() }
+    @Before fun clean() { Streets.source = { _, _ -> null }; Streets.reset(); Memory.reload(); Organizer.invalidate(); Store.clear(ctx); ctx.all.clear(); Store.beginRead() }
 
     // ---- formato da tela
     @Test fun cardNovoComPrazoJunto() {

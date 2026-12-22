@@ -104,7 +104,7 @@ object Store {
             } else {
                 if (mark) seen += i
                 val was = key(items[i])
-                items[i] = Same.merge(items[i], d).copy(day = items[i].day)
+                items[i] = Same.merge(items[i], d).copy(day = items[i].day, manual = items[i].manual)
                 if (key(items[i]) != was) ScanStore.rename(ctx, was, key(items[i]))      // o que já foi bipado continua dele
                 index(i, items[i]); byKey[k] = i
             }
@@ -116,6 +116,14 @@ object Store {
             listener?.invoke()
         }
         return n
+    }
+
+    /** Ajusta à mão a quantidade de pacotes de um cliente; 0 volta para a quantidade lida. */
+    @Synchronized
+    fun setManual(ctx: Context, d: Delivery, n: Int) {
+        load(ctx)
+        val i = byKey[key(d)] ?: return
+        items[i] = items[i].copy(manual = if (n == items[i].count.coerceAtLeast(1)) 0 else n.coerceIn(0, 999)); save(ctx)
     }
 
     private val removed = HashSet<String>()
@@ -155,7 +163,7 @@ object Store {
                     o.optString("name"), o.optString("street"), o.optString("number"), o.optString("comp"),
                     o.optString("district"), o.optString("city"), o.optString("state"), o.optInt("count", 1), o.optString("raw"),
                     o.optBoolean("partial", false), o.optBoolean("ocr", false),
-                    o.optString("day").ifBlank { today() }
+                    o.optString("day").ifBlank { today() }, o.optInt("manual", 0)
                 )
             }
         }
@@ -170,7 +178,7 @@ object Store {
         items.forEach {
             a.put(JSONObject().put("name", it.name).put("street", it.street).put("number", it.number)
                 .put("comp", it.complement).put("district", it.district).put("city", it.city)
-                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial).put("ocr", it.ocr).put("day", it.day))
+                .put("state", it.state).put("count", it.count).put("raw", it.raw).put("partial", it.partial).put("ocr", it.ocr).put("day", it.day).put("manual", it.manual))
         }
         val data = runCatching { Vault.encrypt(a.toString()) }.getOrElse { a.toString() }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("lista", data).putString("lista_id", listId).apply()

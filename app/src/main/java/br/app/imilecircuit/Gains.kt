@@ -26,7 +26,7 @@ object Gains {
                 if (d.day.isEmpty() || d.day <= clearedUntil) continue
                 val o = byDay.getOrPut(d.day) { JSONObject() }
                 val k = id(Organizer.clientKey(d))
-                o.put(k, JSONArray().put(maxOf(o.optJSONArray(k)?.optInt(0) ?: 0, d.count.coerceAtLeast(1))).put(place).put(id(norm(d.name) + "|" + n.number)).put(d.ocr || d.partial))
+                o.put(k, JSONArray().put(maxOf(o.optJSONArray(k)?.optInt(0) ?: 0, d.qty)).put(place).put(id(norm(d.name) + "|" + n.number)).put(d.ocr || d.partial))
             }
         }
         val days = byDay.keys + routes.keys().asSequence().filter { routes.optJSONObject(it)?.has(listId) == true }

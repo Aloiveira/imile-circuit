@@ -18,8 +18,13 @@ data class Delivery(
     /** true = endereço lido por foto (pode ter erro de leitura); números estranhos vão para revisão. */
     val ocr: Boolean = false,
     /** Dia em que a entrega foi lida (aaaa-mm-dd): o ganho fica nesse dia. */
-    val day: String = ""
+    val day: String = "",
+    /** Quantidade que você ajustou à mão (0 = vale a lida). Fica separada para a releitura não apagar o ajuste. */
+    val manual: Int = 0
 ) {
+    /** Pacotes que valem para rota, Excel, bipagem e ganhos. */
+    val qty: Int get() = if (manual > 0) manual else count.coerceAtLeast(1)
+
     val line1: String
         get() = buildString {
             append(street)

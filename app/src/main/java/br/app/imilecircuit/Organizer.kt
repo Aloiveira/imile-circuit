@@ -29,8 +29,16 @@ object Organizer {
         val street: String, val number: String, val district: String, val city: String, val state: String,
         val clients: List<Pair<Delivery, Norm>>, val review: String?
     ) {
-        val packages: Int get() = clients.sumOf { it.first.count.coerceAtLeast(1) }
+        val packages: Int get() = clients.sumOf { it.first.qty }
         val places: Set<String> get() = clients.map { it.second.place }.toSet()
+        /** CEP quando é certo; [ceps] = os possíveis quando há dúvida (vazio = rua fora da lista). */
+        var cep: Int? = null
+        var ceps: Set<Int> = emptySet()
+        /** Posição aproximada (latitude, longitude) pela lista do IBGE; null = não achada. */
+        var pos: Pair<Double, Double>? = null
+        val cepText: String get() = cep?.let { "%08d".format(it).let { c -> c.take(5) + "-" + c.drop(5) } } ?: ""
+        /** Identifica a parada na ordem da rota, mesmo que a lista seja refeita. */
+        val id: String get() = if (number.isNotEmpty()) places.minOrNull()!! else clientKey(clients[0].first)
         val title: String get() = if (number.isNotBlank()) "$street, $number" else street
     }
 
@@ -197,6 +205,57 @@ object Organizer {
         return x.length < 4 || y.length < 4 || x == y || Same.ratio(x, y) >= 0.75
     }
 
+    /**
+     * Confere a rua na lista oficial: se com esse nome só existe a Estrada, "Rua X" e "X" viram "Estrada X".
+     * Se existem as duas (Rua e Avenida São João), não mexe: o app pergunta. O que você corrigiu à mão nunca muda.
+     */
+    private fun official(ctx: Context, n: Norm, d: Delivery): Norm {
+        val num = n.number.filter(Char::isDigit).toIntOrNull()
+        if (n.skey.isBlank() || Memory.correctionFor(ctx, original(d)) != null) return n
+        val all = Streets.find(ctx, n.skey, n.city)
+        if (all.isEmpty()) {
+            if (n.suggest.isNotEmpty()) return n
+            val s = Streets.similar(ctx, n.skey, n.city, num) ?: return n
+            val name = Memory.knownStreet(ctx, streetKey(s.type + " " + s.name))?.takeIf { streetKey(it).replace(" ", "") == s.key } ?: (s.type + " " + s.name)
+            return n.copy(suggest = "$name|${n.number}|${n.comp}")
+        }
+        val fits = all.filter { num == null || it.plausible(num) }
+        if (fits.isEmpty() || fits.any { plain(it.type) == n.kind }) return n
+        val district = Streets.keyOf(plain(n.district))
+        val one = fits.takeIf { all.map { s -> s.type }.distinct().size == 1 }?.first()
+            ?: fits.takeIf { n.kind == null }?.filter { s -> district.length > 3 && s.hoods.any { Streets.keyOf(it) == district } }?.singleOrNull() ?: return n
+        return n.copy(street = one.type + " " + if (n.kind != null) n.street.substringAfter(' ') else n.street)
+    }
+
+    /** CEP e posição de cada parada. Rua repetida na cidade: vale a que fica perto do resto da rota, se for bem mais perto. */
+    private fun locate(ctx: Context, stops: List<Stop>) {
+        class Opt(val cep: Int, val pos: Pair<Double, Double>?)
+        val opts = stops.map { st ->
+            val num = st.number.filter(Char::isDigit).toIntOrNull(); val kind = typeOf(st.street)
+            val all = Streets.find(ctx, streetKey(st.street), st.city).filter { kind == null || plain(it.type) == kind }
+            val hood = Streets.keyOf(plain(st.district))
+            val near = all.filter { s -> hood.length > 3 && s.hoods.any { Streets.keyOf(it) == hood } }.ifEmpty { all }
+            near.flatMap { s -> s.ceps(num).map { Opt(it, s.place(it, num)) } }
+        }
+        val sure = opts.filter { it.size == 1 }.mapNotNull { it[0].pos }
+        fun mid(v: List<Double>) = v.sorted()[v.size / 2]
+        val center = if (sure.size < 3) null else mid(sure.map { it.first }) to mid(sure.map { it.second })
+        stops.forEachIndexed { i, st ->
+            val o = opts[i]; st.ceps = o.map { it.cep }.toSet()
+            val byDist = o.filter { it.pos != null }.sortedBy { x -> center?.let { Route.meters(it, x.pos!!) } ?: 0.0 }
+            val pick = when {
+                o.size == 1 -> o[0]
+                center == null || byDist.isEmpty() -> null
+                byDist.size == 1 || Route.meters(center, byDist[1].pos!!) > 2 * Route.meters(center, byDist[0].pos!!) + 1500 -> byDist[0]
+                else -> null
+            }
+            st.cep = pick?.cep; if (pick != null) st.ceps = setOf(pick.cep)
+            st.pos = (pick ?: byDist.firstOrNull())?.pos
+        }
+    }
+
+    private fun original(d: Delivery) = d.raw.ifBlank { listOf("${d.street} ${d.number} ${d.complement}", d.district, d.city, d.state).joinToString(",") }
+
     fun stops(ctx: Context, list: List<Delivery>): List<Stop> {
         val prefs = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
         val merges = prefs.getStringSet("juntar", emptySet())!!.mapNotNull { it.split("§").takeIf { p -> p.size == 2 } }
@@ -206,7 +265,7 @@ object Organizer {
 
         // se aprendeu rua nova, repete: o resultado não depende da ordem da lista
         val gen = Memory.gen
-        val norms = list.map { normalize(ctx, it) }.let { n -> if (Memory.gen == gen) n else list.map { normalize(ctx, it) } }
+        val norms = list.map { normalize(ctx, it) }.let { n -> if (Memory.gen == gen) n else list.map { normalize(ctx, it) } }.mapIndexed { i, n -> official(ctx, n, list[i]) }
         fun split(n: Norm) = n.place in separate || n.plainPlace in separate
         Memory.save(ctx)
         val parent = IntArray(norms.size) { it }
@@ -259,7 +318,7 @@ object Organizer {
             val clients = idx.map { list[it] to norms[it] }
             // número representativo: o que tem mais pacotes no grupo
             val number = clients.filter { it.second.number.isNotEmpty() }
-                .groupBy { it.second.number }.maxByOrNull { (_, v) -> v.sumOf { it.first.count.coerceAtLeast(1) } }?.key ?: ""
+                .groupBy { it.second.number }.maxByOrNull { (_, v) -> v.sumOf { it.first.qty } }?.key ?: ""
             // de preferência, o endereço lido direto da tela (sem foto e completo)
             fun exact(d: Delivery) = !d.ocr && !d.partial
             // nome escrito de jeitos diferentes ("Estrada X", "Rua X", "X"): vale o mais usado, de preferência com o tipo
@@ -275,7 +334,7 @@ object Organizer {
             val city = rep.city.takeIf { ownPlace && it.length >= 3 } ?: rep.city.takeIf { it.isNotBlank() && Same.ratio(plain(it).filter(Char::isLetter), plain(cityMain).filter(Char::isLetter)) >= 0.75 } ?: cityMain.ifBlank { rep.city }
             val uf = rep.state.takeIf { ownPlace && it.isNotBlank() } ?: stateMain.ifBlank { rep.state }
             Stop(rep.street, number, dist, city, uf, clients, if (ok) null else review(clients, rep, number))
-        }.sortedWith(compareBy({ plain(it.district) }, { plain(it.street) }, { it.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }))
+        }.sortedWith(compareBy({ plain(it.district) }, { plain(it.street) }, { it.number.filter(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE })).also { locate(ctx, it) }
     }
 
     // ---------------------------------------------------------------- revisor
@@ -284,7 +343,8 @@ object Organizer {
         val numbers = clients.map { it.second.number }.filter { it.isNotEmpty() }.distinct()
         return when {
             clients.any { it.first.partial } -> "Endereço não lido por inteiro — confira"
-            clients.any { it.second.suggest.isNotEmpty() } -> "Número antes do nome da rua — confira a sugestão"
+            clients.any { it.second.suggest.isNotEmpty() && it.second.number.isEmpty() } -> "Número antes do nome da rua — confira a sugestão"
+            clients.any { it.second.suggest.isNotEmpty() } -> "Rua não encontrada no mapa — confira a sugestão"
             clients.any { (d, n) -> d.ocr && suspiciousNumber(n.number) } -> "Número lido por foto pode estar errado — confira"
             number.isEmpty() -> "Sem número da casa — confira"
             numbers.size > 1 -> "Números juntados: ${numbers.joinToString(" e ")}"
