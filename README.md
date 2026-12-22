@@ -18,6 +18,10 @@ Pacotes são as entregas; paradas são os endereços (mesma rua e mesmo número)
 
 ## Mapa, CEP e ordem
 **Mapa e rota** desenha as paradas sem internet e sugere a ordem (linha reta, sem mão de rua). No Circuit, use ⋮ → **Pular otimização** para manter a ordem.
+**Montar em grupos**: circule com o dedo as paradas de cada grupo; o app faz o 1º grupo inteiro, depois o 2º, e assim por diante. **Desfazer a última ordem** volta atrás.
+Aparência clara, escura ou igual ao celular: **Resumo → Ajustes → Aparência**.
+
+Desenho do mapa: © colaboradores do [OpenStreetMap](https://www.openstreetmap.org/copyright), licença ODbL. Gerado por `ferramentas/RecortarOsm.java` e `ferramentas/mapa_osm.py`.
 Ruas, CEPs e posições: IBGE, Cadastro Nacional de Endereços para Fins Estatísticos (CNEFE), Censo 2022 — São Paulo, Taboão da Serra, Embu das Artes e Itapecerica da Serra. Gerado por `ferramentas/ler_cnefe.py` e `ferramentas/ruas_ibge.py`.
 
 ## Testes

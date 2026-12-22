@@ -367,12 +367,16 @@ class ReaderService : AccessibilityService() {
      */
     private fun capture(allowOcr: Boolean = true, done: (Int) -> Unit) {
         if (busy) { done(0); return }
-        val root = rootInActiveWindow
+        val root = if (scanning) targetRoot() else rootInActiveWindow
         if (root == null || root.packageName?.toString() != deliveryPkg) { done(0); return }
         val nodes = textNodes(root)
+        // aba Coleta: são retiradas, não entregas
+        if (nodes.any { norm(it.text).startsWith("busca de retirada") }) { if (scanning) stopScan("Leitura parada: abra a aba Entrega") else done(0); return }
         lastPageSig = signature(nodes)
         val pageCards = nodes.firstNotNullOfOrNull { CARDS_TOTAL.find(it.text.trim()) }?.groupValues?.get(1)?.toInt()
         if (scanning) {      // os totais valem para a leitura em andamento: passar por outra tela depois não os troca
+            val before = totalCards
+            if (pageCards != null && before != null && pageCards != before) { stopScan("Leitura parada: a lista mudou. Toque para ler de novo"); return }
             if (pageCards != null) totalCards = pageCards
             if (totalCards == null) TOTAL.find(nodes.joinToString(" ") { it.text })?.let { total = it.groupValues[1].toInt() }
         }
@@ -590,7 +594,7 @@ class ReaderService : AccessibilityService() {
     // Usa o comando de rolar do próprio app: instantâneo, e ele avisa quando chegou no topo / no fim.
 
     private fun startScan() {
-        if (scanning) { stopScan("Leitura parada"); return }
+        if (scanning) { if (SystemClock.uptimeMillis() - scanStart > 900) stopScan("Leitura parada"); return }      // toque duplo sem querer não para a leitura
         scanning = true; busy = false; val id = ++scanId; justScrolled = false; steps = 0; sameCount = 0; lastSig = ""; actionScrollWorks = false
         attempt = 1; passSeen = 0; Store.beginRead(); scanDay = dayTotal()
         pageRetry = 1; prevSigSet = emptySet(); recovering = false; rereads = 0; overlapFixes = 0; photos = 0; scanStart = SystemClock.uptimeMillis()
@@ -598,7 +602,7 @@ class ReaderService : AccessibilityService() {
         commandScroll = true; fastEvents(true)
         total = null; totalCards = null      // a primeira página lê de novo o total da tela atual
         synchronized(this) { recent.clear() }
-        bubble?.auto = true
+        bubble?.auto = true; ui { keepAwake(true) }
         say("Indo para o topo…")
         worker.post { goTop(id) }
     }
@@ -621,7 +625,18 @@ class ReaderService : AccessibilityService() {
         if (!scanning) return
         worker.removeCallbacksAndMessages(null)      // antes de liberar: uma leitura nova não pode perder o começo
         scanning = false; scanId++; Store.endRead(this); fastEvents(false)
-        ui { bubble?.auto = false; msg?.let { say(it) } }
+        ui { keepAwake(false); bubble?.auto = false; msg?.let { say(it) } }
+    }
+
+    /** A janela some por um instante em algumas trocas de tela: espera um pouco antes de achar que você saiu do app. */
+    private fun targetRoot(): AccessibilityNodeInfo? {
+        repeat(4) { k -> val r = rootInActiveWindow; if (inTarget(r)) return r; if (k < 3) SystemClock.sleep(150) }
+        return null
+    }
+    /** Tela acesa enquanto lê. */
+    private fun keepAwake(on: Boolean) = runCatching {
+        val o = overlay ?: return@runCatching; val p = o.layoutParams as WindowManager.LayoutParams; val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        p.flags = if (on) p.flags or f else p.flags and f.inv(); (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(o, p)
     }
 
     private fun inTarget(root: AccessibilityNodeInfo?) = root != null && root.packageName?.toString() == deliveryPkg
@@ -629,9 +644,9 @@ class ReaderService : AccessibilityService() {
     /** Sobe até o topo o mais rápido possível. */
     private fun goTop(id: Int) {
         if (!alive(id)) return
-        val root = rootInActiveWindow
-        if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return }
-        val list = biggestScrollable(root!!)
+        val root = targetRoot()
+        if (root == null) { stopScan("Leitura parada: saiu do app"); return }
+        val list = biggestScrollable(root)
         var moved = 0
         if (list != null) {
             // várias páginas de uma vez, até o app dizer que não dá mais
@@ -643,7 +658,8 @@ class ReaderService : AccessibilityService() {
         if (list == null) {
             // app não aceitou o comando: arrasta rápido para baixo até a tela parar de mudar
             val sig = signatureNow()
-            if (steps++ < 40 && sig != lastSig) {
+            // lista curta, que cabe na tela: já está no topo; arrastar só acionaria o "puxar para atualizar"
+            if (sig.isEmpty() || deliveryPkg?.startsWith("com.imile") != true) if (steps++ < 40 && sig != lastSig) {
                 lastSig = sig
                 swipe(up = false, fast = true) { worker.postDelayed({ goTop(id) }, 120) }
                 return
@@ -692,9 +708,9 @@ class ReaderService : AccessibilityService() {
                 if (steps > 1 && atListEnd() && SystemClock.uptimeMillis() - posAt < 3000 && (!tally().missing || sameCount >= 1)) { finish(id); return@capture }
             }
 
-            val root = rootInActiveWindow
-            if (!inTarget(root)) { stopScan("Leitura parada: saiu do app"); return@capture }
-            val list = biggestScrollable(root!!)
+            val root = targetRoot()
+            if (root == null) { stopScan("Leitura parada: saiu do app"); return@capture }
+            val list = biggestScrollable(root)
             val px = nextScrollPx
             if (px != null && list != null) {
                 // endereço lido por foto: rola só até o próximo card não lido (nenhum card fica cortado para sempre)
@@ -883,6 +899,7 @@ class ReaderService : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     private fun showOverlay() {
         if (overlay != null) return
+        C.dark = Theme.isDark(this)
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -890,7 +907,7 @@ class ReaderService : AccessibilityService() {
         }
         val capsule = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            background = rounded(Color.WHITE, 34, Color.parseColor("#14000000"), 1)
+            background = rounded(C.cardHi, 34, C.line, 1)
             elevation = dp(8).toFloat()
             setPadding(dp(5), dp(5), dp(5), dp(6))
         }

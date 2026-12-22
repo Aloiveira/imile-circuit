@@ -83,6 +83,7 @@ class ScanActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        C.dark = Theme.isDark(this)
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.BLACK
         buildUi()
@@ -150,10 +151,10 @@ class ScanActivity : ComponentActivity() {
         })
         resultCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.WHITE, 22); setPadding(dp(14), dp(14), dp(16), dp(14)); elevation = dp(8).toFloat()
+            background = rounded(C.card, 22); setPadding(dp(14), dp(14), dp(16), dp(14)); elevation = dp(8).toFloat()
             visibility = View.INVISIBLE
         }
-        resNumber = label("", 26f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.ok, 18) }
+        resNumber = label("", 26f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.okFill, 18) }
         resultCard.addView(resNumber, LinearLayout.LayoutParams(dp(72), dp(72)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
         resTitle = label("", 17f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
@@ -177,9 +178,10 @@ class ScanActivity : ComponentActivity() {
     private enum class Kind { OK, REPEAT, UNKNOWN, EXTRA }
 
     private fun show(kind: Kind, number: String, title: String, sub: String, info: String) {
-        val color = when (kind) { Kind.OK -> C.ok; Kind.REPEAT -> Color.parseColor("#F59E0B"); Kind.EXTRA -> Color.parseColor("#F59E0B"); Kind.UNKNOWN -> C.danger }
+        val color = when (kind) { Kind.OK -> C.ok; Kind.REPEAT, Kind.EXTRA -> C.warn; Kind.UNKNOWN -> C.danger }
+        val solid = when (kind) { Kind.OK -> C.okFill; Kind.REPEAT, Kind.EXTRA -> C.warnFill; Kind.UNKNOWN -> C.dangerFill }
         resNumber.text = number
-        resNumber.background = rounded(color, 18)
+        resNumber.background = rounded(solid, 18)
         resNumber.textSize = if (number.length > 3) 18f else 26f
         resTitle.text = title; resSub.text = sub
         resInfo.text = info; resInfo.setTextColor(color)

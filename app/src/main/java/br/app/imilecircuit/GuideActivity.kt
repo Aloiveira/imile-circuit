@@ -54,8 +54,9 @@ class GuideActivity : Activity() {
     private lateinit var help: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Theme.apply(this)
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#3557FF")
+        Theme.bars(this, C.top, C.bg)
         steps = buildList {
             add(Step.INTRO)
             if (restricted) add(Step.RESTRICT)   // primeiro libera; sem isso a chave do PackRota fica bloqueada
@@ -68,7 +69,7 @@ class GuideActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = gradient(Color.parseColor("#3557FF"), Color.parseColor("#1B2A9E"), orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
+            background = gradient(C.top, C.top2, orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
             setPadding(dp(18), dp(14), dp(10), dp(14))
         }
         top.addView(label("Ativar a leitura", 18f, Color.WHITE, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -91,7 +92,7 @@ class GuideActivity : Activity() {
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(18)) }
         action = label("", 16f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(15), 0, dp(15))
-            background = gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
+            background = gradient(C.fill, C.fill2, radiusDp = 16, orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
         }
         bottom.addView(action)
         help = label("A opção não apareceu", 14f, C.primary, true).apply {
@@ -134,7 +135,7 @@ class GuideActivity : Activity() {
         val s = steps[i]
         dots.removeAllViews()
         steps.indices.forEach { k ->
-            dots.addView(View(this).apply { background = rounded(if (k == i) C.primary else if (k < i) Color.parseColor("#A9B6FF") else C.line, 99) },
+            dots.addView(View(this).apply { background = rounded(if (k == i) C.fill else if (k < i) Color.parseColor("#8E9EFF") else C.line, 99) },
                 LinearLayout.LayoutParams(if (k == i) dp(22) else dp(8), dp(8)).apply { marginStart = dp(3); marginEnd = dp(3) })
         }
         back.visibility = if (i == 0 || s == Step.DONE) View.INVISIBLE else View.VISIBLE

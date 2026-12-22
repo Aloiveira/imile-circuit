@@ -218,5 +218,6 @@ class PackRotaTest {
     @Test fun conferencia() {
         assertEquals("Pronto! 114 de 114 pacotes ✓ · 85 paradas", Tally(114, 107, 114, 107).result(1, 85)); assertFalse(Tally(60, 54, 65, 54).missing)
         assertFalse(Tally(60, 54, 65, 54).result(1, 85).contains("✓")); assertTrue(Tally(65, 58, 65, 59).missing); assertTrue(Tally(250, 160, 254, null).missing)
+        Tally(12, 9, null, null).result(1, 8).let { assertFalse(it.contains("Pronto")); assertTrue(it.contains("confira")) }      // sem total na tela, não garante
     }
 }

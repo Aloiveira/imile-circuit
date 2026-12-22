@@ -28,7 +28,7 @@ class Tally(val packages: Int, val cards: Int, val packagesTotal: Int?, val card
     /** Só leva ✓ quando todos os totais que a tela informa batem. [stops] = paradas (endereços) montadas com o que foi lido. */
     fun result(attempt: Int, stops: Int): String = when {
         packages == 0 -> "Não achei pacotes nesta tela. Abra Tarefas de Hoje, na aba Entrega, e tente de novo"
-        packagesTotal == null && cardsTotal == null -> "Pronto! ${packs(packages)} · ${places(stops)}"
+        packagesTotal == null && cardsTotal == null -> "Li ${packs(packages)} · ${places(stops)}. A tela não mostrou o total, confira"
         missing -> "Faltou ler $lack depois de $attempt ${if (attempt == 1) "tentativa" else "tentativas"} — confira ($read)"
         extra -> "Leu $read — confira em Paradas"
         missingPackages > 0 -> "Leu $read — o total não bateu, confira"

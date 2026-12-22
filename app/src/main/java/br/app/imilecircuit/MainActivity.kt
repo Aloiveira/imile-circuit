@@ -34,6 +34,7 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
+    private var shownDark = false
     private var items: List<Delivery> = emptyList()
     private var stops: List<Organizer.Stop> = emptyList()
 
@@ -49,11 +50,9 @@ class MainActivity : Activity() {
     private lateinit var adapter: DeliveryAdapter
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        shownDark = Theme.apply(this)
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#3557FF")
-        window.navigationBarColor = Color.WHITE
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        Theme.bars(this, C.top, C.card)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
         root.addView(buildHeader())
@@ -65,6 +64,7 @@ class MainActivity : Activity() {
         root.addView(buildNav())
         setContentView(root)
         selectTab(prefs.getInt("guia", 0))
+        renderHeader()
         Store.listener = { if (visibleNow) runOnUiThread { refresh() } }
     }
 
@@ -82,7 +82,7 @@ class MainActivity : Activity() {
 
     private fun buildNav(): View {
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE); elevation = dp(10).toFloat()
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(C.card); elevation = dp(10).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         tabs.forEachIndexed { i, (name, iconRes, desc) ->
@@ -90,7 +90,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, dp(6)); isClickable = true; contentDescription = "$name: $desc"
                 background = touchable(rounded(Color.TRANSPARENT, 16), Color.argb(30, 47, 75, 255))
-                setOnClickListener { selectTab(i) }
+                setOnClickListener { (content as? SwipeFrame)?.finishSettle(); selectTab(i) }
             }
             val ic = icon(iconRes, C.mute, 24)
             val tx = label(name, 12f, C.mute, true).apply {
@@ -104,11 +104,11 @@ class MainActivity : Activity() {
         return bar
     }
 
-    private fun selectTab(i: Int) {
+    private fun selectTab(i: Int, slide: Boolean = true) {
         val old = currentTab
         currentTab = i.coerceIn(0, tabViews.size - 1)
         prefs.edit().putInt("guia", currentTab).apply()
-        val animate = tabViews.isNotEmpty() && content.width > 0 && old != currentTab
+        val animate = slide && content.width > 0 && old != currentTab
         if (animate) {
             // a nova guia entra pelo lado para onde você foi; a antiga sai suave pelo outro
             val dir = if (currentTab > old) 1 else -1
@@ -148,51 +148,69 @@ class MainActivity : Activity() {
      */
     private inner class SwipeFrame : FrameLayout(this@MainActivity) {
         private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
-        private var sx = 0f; private var sy = 0f; private var dragging = false
+        private var sx = 0f; private var sy = 0f; private var x0 = 0f; private var dragging = false; private var side = 0; private var pid = 0
+        private fun at(e: android.view.MotionEvent) = e.findPointerIndex(pid).let { if (it >= 0) it else 0 }
         private var vt: android.view.VelocityTracker? = null
+        private var settle: android.animation.ValueAnimator? = null
+
+        private fun sideways(e: android.view.MotionEvent): Boolean {
+            val dx = kotlin.math.abs(e.getX(at(e)) - sx); val dy = kotlin.math.abs(e.getY(at(e)) - sy)
+            if (dragging || e.pointerCount > 1 || dx <= slop || dx <= dy * 1.2f) return dragging
+            dragging = true; x0 = e.getX(at(e)); parent?.requestDisallowInterceptTouchEvent(true)
+            tabViews.forEach { it.animate().cancel() }
+            return true
+        }
+        /** As duas guias andam juntas com o dedo, lado a lado. */
+        private fun place(dx: Float) {
+            val s = if (dx < 0) 1 else -1; val near = tabViews.getOrNull(currentTab + s)
+            if (s != side) { tabViews.getOrNull(currentTab + side)?.takeIf { side != 0 }?.visibility = View.GONE; side = s; if (near != null) prepare(currentTab + s) }
+            tabViews[currentTab].apply { alpha = 1f; translationX = if (near == null) dx * 0.15f else dx }
+            near?.apply { alpha = 1f; visibility = View.VISIBLE; translationX = dx + s * this@SwipeFrame.width }
+        }
+        fun finishSettle() { settle?.end(); settle = null }
 
         override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { sx = e.x; sy = e.y; dragging = false; vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e) }
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    vt?.addMovement(e)
-                    val dx = e.x - sx; val dy = e.y - sy
-                    if (kotlin.math.abs(dx) > slop * 2 && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 2f) { dragging = true; return true }
-                }
+                android.view.MotionEvent.ACTION_DOWN -> { finishSettle(); pid = e.getPointerId(0); sx = e.x; sy = e.y; dragging = false; vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e) }
+                android.view.MotionEvent.ACTION_MOVE -> { vt?.addMovement(e); return sideways(e) }
             }
             return false
         }
 
         override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
             vt?.addMovement(e)
-            val cur = tabViews.getOrNull(currentTab) ?: return false
-            val dx = e.x - sx
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_MOVE -> if (dragging) {
-                    // a guia acompanha o dedo, com resistência quando não há guia daquele lado
-                    val edge = (dx > 0 && currentTab == 0) || (dx < 0 && currentTab == tabViews.size - 1)
-                    cur.translationX = dx * if (edge) 0.15f else 0.45f
-                    cur.alpha = 1f - kotlin.math.min(0.35f, kotlin.math.abs(dx) / width * 0.6f)
+                android.view.MotionEvent.ACTION_MOVE -> if (sideways(e)) place(e.getX(at(e)) - x0)
+                android.view.MotionEvent.ACTION_POINTER_UP -> if (e.getPointerId(e.actionIndex) == pid) {      // o outro dedo continua de onde este parou
+                    val i = if (e.actionIndex == 0) 1 else 0; x0 += e.getX(i) - e.getX(e.actionIndex); pid = e.getPointerId(i)
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    vt?.computeCurrentVelocity(1000); val vx = vt?.xVelocity ?: 0f
-                    vt?.recycle(); vt = null
-                    val far = kotlin.math.abs(dx) > width * 0.22f || (kotlin.math.abs(vx) > 900 && kotlin.math.abs(dx) > slop * 3)
-                    val target = when { !dragging || !far -> currentTab; dx < 0 -> currentTab + 1; else -> currentTab - 1 }
+                    vt?.computeCurrentVelocity(1000); val vx = vt?.xVelocity ?: 0f; vt?.recycle(); vt = null
+                    if (!dragging) return true
                     dragging = false
-                    if (target != currentTab && target in tabViews.indices) selectTab(target)
-                    else cur.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+                    val dx = e.getX(at(e)) - x0; val step = if (e.actionMasked == android.view.MotionEvent.ACTION_CANCEL) 0 else Swipe.step(dx, vx, width, resources.displayMetrics.density)
+                    val target = if (currentTab + step in tabViews.indices) currentTab + step else currentTab
+                    val to = -(target - currentTab) * width.toFloat()
+                    settle = android.animation.ValueAnimator.ofFloat(dx, to).apply {
+                        duration = (120 + 120 * kotlin.math.abs(to - dx) / maxOf(1, width)).toLong().coerceIn(120, 240)
+                        interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+                        addUpdateListener { if (side != 0) { val v = it.animatedValue as Float; tabViews[currentTab].translationX = if (tabViews.getOrNull(currentTab + side) == null) v * 0.15f else v; tabViews.getOrNull(currentTab + side)?.translationX = v + side * width } }
+                        addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { side = 0; settle = null; selectTab(target, false) } })
+                        start()
+                    }
                 }
             }
             return true
         }
     }
+    /** Deixa a guia vizinha atualizada antes de ela aparecer pelo lado. */
+    private fun prepare(i: Int) { when (i) { 1 -> renderSuggestions(); 2 -> renderBipagem(); 3 -> renderResumo() } }
 
     private fun section(title: String, sub: String? = null): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(22), dp(4), dp(8))
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(View(context).apply { background = rounded(C.primary, 99) }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
+            addView(View(context).apply { background = rounded(C.fill, 99) }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
             addView(label(title, 18f, C.ink, true))
         })
         if (sub != null) addView(label(sub, 12.5f, C.mute).apply { setPadding(0, dp(5), 0, 0); setLineSpacing(0f, 1.2f) })
@@ -210,7 +228,9 @@ class MainActivity : Activity() {
 
     private var visibleNow = false
     override fun onResume() {
-        super.onResume(); visibleNow = true; refresh()
+        super.onResume()
+        if (Theme.isDark(this) != shownDark) { recreate(); return }
+        visibleNow = true; refresh()
         // primeira vez com a leitura desligada: abre o guia sozinho
         if (!ReaderService.isEnabled(this) && !prefs.getBoolean("guia_visto", false)) {
             prefs.edit().putBoolean("guia_visto", true).apply(); openGuide()
@@ -237,7 +257,7 @@ class MainActivity : Activity() {
         val h = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(14), dp(20), dp(18))
-            background = gradient(Color.parseColor("#3557FF"), Color.parseColor("#1B2A9E")).apply {
+            background = gradient(C.top, C.top2).apply {
                 val r = dp(28).toFloat()
                 cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
             }
@@ -359,7 +379,7 @@ class MainActivity : Activity() {
         box.addView(howHead)
         howCard = buildEmpty()
         box.addView(howCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(Color.WHITE, 16, C.line), C.danger) { confirmClear() },
+        box.addView(pill("Começar lista nova", R.drawable.ic_delete, rounded(C.card, 16, C.line), C.danger) { confirmClear() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
         box.addView(label("Apaga os pacotes e a bipagem de hoje. A memória da região continua.", 12f, C.mute).apply { setPadding(dp(4), dp(6), dp(4), dp(8)) })
         return scrollPage(box)
@@ -381,18 +401,18 @@ class MainActivity : Activity() {
         val list = sugs
         if (list.isEmpty()) return
         val c = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = rounded(C.orangeSoft, 20, Color.parseColor("#FFD9B8"), 1)
+            orientation = LinearLayout.VERTICAL; background = rounded(C.orangeSoft, 20, C.orangeLine, 1)
             setPadding(dp(14), dp(12), dp(14), dp(10))
         }
         c.addView(label("Mesma parada?", 16f, C.orangeInk, true))
         c.addView(label("Estes pares parecem ser o mesmo lugar. Confirme para o Excel sair certo.", 12f, C.orangeInk).apply { setPadding(0, dp(3), 0, dp(6)) })
         (if (allPairs) list else list.take(1)).forEach { sg ->
             val r = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 14); setPadding(dp(12), dp(10), dp(12), dp(10))
+                orientation = LinearLayout.VERTICAL; background = rounded(C.card, 14); setPadding(dp(12), dp(10), dp(12), dp(10))
             }
             fun line(st: Organizer.Stop) = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(2))
-                addView(label("${stopNo[st] ?: ""}", 11f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.primary, 99) }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                addView(label("${stopNo[st] ?: ""}", 11f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.fill, 99) }, LinearLayout.LayoutParams(dp(24), dp(24)))
                 addView(label(st.title, 14f, C.ink, true).apply { setPadding(dp(8), 0, 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(label("${st.packages} pac.", 12f, C.mute))
@@ -401,11 +421,11 @@ class MainActivity : Activity() {
             r.addView(label(sg.why, 11.5f, C.mute).apply { setPadding(0, dp(4), 0, dp(8)) })
             val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             btns.addView(label("Juntar", 14f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = touchable(rounded(C.primary, 12)); setPadding(0, dp(14), 0, dp(14)); isClickable = true
+                gravity = Gravity.CENTER; background = touchable(rounded(C.fill, 12)); setPadding(0, dp(14), 0, dp(14)); isClickable = true
                 setOnClickListener { Organizer.merge(this@MainActivity, sg.a, sg.b); refresh() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
             btns.addView(label("Não", 14f, C.ink, true).apply {
-                gravity = Gravity.CENTER; background = touchable(rounded(Color.WHITE, 12, C.line, 1), Color.argb(30, 0, 0, 0)); setPadding(0, dp(14), 0, dp(14)); isClickable = true
+                gravity = Gravity.CENTER; background = touchable(rounded(C.card, 12, C.line, 1), Color.argb(30, 0, 0, 0)); setPadding(0, dp(14), 0, dp(14)); isClickable = true
                 setOnClickListener { Organizer.reject(this@MainActivity, sg.a, sg.b); refresh() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             r.addView(btns)
@@ -422,7 +442,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(4))
             layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, gradient(C.orange, C.orangeDeep, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { export() }.apply { lift(3) },
+        head.addView(pill("Gerar Excel para o Circuit", R.drawable.ic_download, gradient(C.orangeFill, C.orangeDeep, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) { export() }.apply { lift(3) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun tool(text: String, ic: Int, act: () -> Unit) = LinearLayout(this).apply {
@@ -470,7 +490,7 @@ class MainActivity : Activity() {
     private fun renderCheck() {
         val d = day
         checkLine.visibility = if (d.items.isEmpty()) View.GONE else View.VISIBLE
-        checkLine.setTextColor(if (d.problem != null) C.danger else Color.parseColor("#0F7A4D"))
+        checkLine.setTextColor(if (d.problem != null) C.danger else C.ok)
         checkLine.text = d.problem?.let { "⚠ $it" } ?: ("✓ Conferido: ${Day.stops(d.route.size)} · ${Day.packs(d.packages)} na rota" +
             if (d.out.isEmpty()) "" else "\n${Day.stops(d.out.size)} · ${Day.packs(d.outPackages)} fora do seu CEP · tocar para ver")
     }
@@ -530,7 +550,7 @@ class MainActivity : Activity() {
             val who = st.clients.joinToString(", ") { it.first.name }
             SheetItem("$no · ${st.title}", listOf(st.district, who, "${st.packages} pac.").filter { it.isNotBlank() }.joinToString(" · ") +
                 (st.review?.let { "  ⚠" } ?: "") + " " + st.clients.joinToString(" ") { it.second.comp },
-                iconRes = R.drawable.ic_pin, tint = if (st.review != null) Color.parseColor("#F59E0B") else C.primary) { stopActions(st) }
+                iconRes = R.drawable.ic_pin, tint = if (st.review != null) C.warn else C.primary) { stopActions(st) }
         }, searchable = true)
     }
 
@@ -540,7 +560,7 @@ class MainActivity : Activity() {
     private fun buildBipagem(): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(pill("Abrir câmera e bipar", R.drawable.ic_barcode,
-            gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) {
+            gradient(C.fill, C.fill2, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT), Color.WHITE) {
             if (items.isEmpty()) Toast.makeText(this, "Leia a lista na guia Painel primeiro", Toast.LENGTH_SHORT).show()
             else startActivity(Intent(this, ScanActivity::class.java))
         }.apply { lift(6); minimumHeight = dp(60) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -568,7 +588,7 @@ class MainActivity : Activity() {
         scanBody.addView(section("Faltando bipar", if (missing.isEmpty() && total > 0) "Tudo conferido!" else "${missing.sumOf { it.third }} pacote(s) em ${missing.size} parada(s)"))
         missing.take(60).forEach { (no, st, left) ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(7), dp(4), dp(7)) }
-            r.addView(label("$no", 12f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.primary, 99) }, LinearLayout.LayoutParams(dp(28), dp(28)))
+            r.addView(label("$no", 12f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.fill, 99) }, LinearLayout.LayoutParams(dp(28), dp(28)))
             r.addView(label(st.title, 14f, C.ink).apply { setPadding(dp(10), 0, dp(8), 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             r.addView(label("faltam $left", 12f, C.danger, true))
@@ -598,24 +618,24 @@ class MainActivity : Activity() {
 
         box.addView(section("Valor do pacote hoje", "O app pergunta todo dia: domingo e feriado podem pagar diferente."))
         val pc = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = gradient(C.orange, C.orangeDeep, radiusDp = 22); lift(4)
+            orientation = LinearLayout.VERTICAL; background = gradient(C.orangeFill, C.orangeDeep, radiusDp = 22); lift(4)
             setPadding(dp(18), dp(16), dp(18), dp(16))
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(label("R$", 15f, C.orange, true).apply { gravity = Gravity.CENTER; background = rounded(Color.WHITE, 99) },
+        top.addView(label("R$", 15f, C.orangeFill, true).apply { gravity = Gravity.CENTER; background = rounded(Color.WHITE, 99) },
             LinearLayout.LayoutParams(dp(38), dp(38)))
         priceDay = label("Você recebe por pacote hoje", 14f, Color.WHITE, true).apply { setPadding(dp(10), 0, 0, 0) }
         top.addView(priceDay)
         pc.addView(top)
         val field = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.WHITE, 16); setPadding(dp(16), dp(4), dp(16), dp(4))
+            background = rounded(C.card, 16); setPadding(dp(16), dp(4), dp(16), dp(4))
         }
         field.addView(label("R$", 26f, C.mute, true))
         priceInput = android.widget.EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText(price().takeIf { it > 0 }?.let { String.format(Locale("pt", "BR"), "%.2f", it) } ?: ""); hint = "0,00"; textSize = 32f
-            setTextColor(C.ink); setHintTextColor(Color.parseColor("#C2C6D6"))
+            setTextColor(C.ink); setHintTextColor(C.hint)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             background = null; setPadding(dp(10), dp(8), 0, dp(8)); setSelectAllOnFocus(true)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
@@ -734,7 +754,7 @@ class MainActivity : Activity() {
         val r = dp(26).toFloat()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            background = GradientDrawable().apply { setColor(C.cardHi); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
             setPadding(dp(20), dp(10), dp(20), dp(18))
         }
         root.addView(View(this).apply { background = rounded(C.line, 99) },
@@ -744,7 +764,7 @@ class MainActivity : Activity() {
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
         root.addView(label(button, 16f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(15), 0, dp(15))
-            background = gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+            background = gradient(C.fill, C.fill2, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
             setOnClickListener { dialog.dismiss(); onButton() }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
         dialog.setContentView(root)
@@ -776,10 +796,10 @@ class MainActivity : Activity() {
             "prédios/condomínios" to R.drawable.ic_list, "bairros" to R.drawable.ic_chart, "bipados" to R.drawable.ic_barcode)
         fun paint(tile: LinearLayout, k: String) {
             val on = k in chosen
-            tile.background = if (on) rounded(C.soft, 18, C.primary, 2) else rounded(Color.WHITE, 18, C.line, 1)
+            tile.background = if (on) rounded(C.soft, 18, C.primary, 2) else rounded(C.card, 18, C.line, 1)
             (tile.getChildAt(0) as LinearLayout).getChildAt(2).let { chk ->
                 (chk as TextView).text = if (on) "✓" else ""
-                chk.background = if (on) rounded(C.primary, 99) else rounded(Color.WHITE, 99, C.line, 2)
+                chk.background = if (on) rounded(C.fill, 99) else rounded(C.card, 99, C.line, 2)
             }
         }
         METRICS.chunked(2).forEach { pair ->
@@ -812,7 +832,7 @@ class MainActivity : Activity() {
 
     private fun chip(text: String, on: Boolean, onClick: () -> Unit) = label(text, 13f, if (on) Color.WHITE else C.ink, true).apply {
         gravity = Gravity.CENTER; setPadding(dp(12), dp(8), dp(12), dp(8))
-        background = if (on) rounded(C.primary, 99) else rounded(Color.WHITE, 99, C.line, 1)
+        background = if (on) rounded(C.fill, 99) else rounded(C.card, 99, C.line, 1)
         setOnClickListener { onClick() }
     }
 
@@ -827,12 +847,13 @@ class MainActivity : Activity() {
 
         // cabeçalho da seção com o seletor
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.isBaselineAligned = false
         head.addView(section("Hoje"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(label("Escolher", 13f, C.primary, true).apply {
-            setPadding(dp(14), dp(7), dp(14), dp(7)); background = rounded(C.soft, 99, Color.parseColor("#D5DCFF"), 1); setOnClickListener { chooseMetrics() }
+            setPadding(dp(14), dp(7), dp(14), dp(7)); background = rounded(C.soft, 99, C.line, 1); setOnClickListener { chooseMetrics() }
             setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_list)!!.mutate().apply { setTint(C.primary); setBounds(0, 0, dp(16), dp(16)) }, null, null, null)
             compoundDrawablePadding = dp(6)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14); gravity = Gravity.BOTTOM })
         resumoBody.addView(head)
 
         val all = mapOf(
@@ -1041,12 +1062,12 @@ class MainActivity : Activity() {
         val br = SimpleDateFormat("dd/MM", Locale.US)
         val range = if (per == "diário") "Hoje" else "${br.format(start.time)} até hoje"
         historyBody.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = gradient(Color.parseColor("#3557FF"), Color.parseColor("#1B2A9E"), radiusDp = 20); lift(3)
+            orientation = LinearLayout.VERTICAL; background = gradient(C.top, C.top2, radiusDp = 20); lift(3)
             setPadding(dp(18), dp(16), dp(18), dp(16))
-            addView(label(range, 12.5f, Color.parseColor("#C9D2FF"), true))
+            addView(label(range, 12.5f, Color.WHITE, true))
             addView(label(if (ganho > 0) money(ganho) else "—", 30f, Color.WHITE, true).apply { setPadding(0, dp(4), 0, dp(2)) })
             addView(label("$pk pacotes · $ps paradas · $dias ${if (dias == 1) "dia" else "dias"}", 13.5f, Color.WHITE))
-            if (ganho <= 0 && pk > 0) addView(label("Informe o valor do pacote acima para ver o ganho.", 12f, Color.parseColor("#C9D2FF")).apply { setPadding(0, dp(6), 0, 0) })
+            if (ganho <= 0 && pk > 0) addView(label("Informe o valor do pacote acima para ver o ganho.", 12f, Color.WHITE).apply { setPadding(0, dp(6), 0, 0) })
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10); bottomMargin = dp(14) })
 
         // --- calendário ---
@@ -1080,12 +1101,12 @@ class MainActivity : Activity() {
             val v = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 background = when {
-                    sel -> rounded(C.primary, 12)
-                    k == today -> rounded(Color.WHITE, 12, C.primary, 2)
-                    has -> rounded(Color.parseColor("#E8F7EF"), 12)
+                    sel -> rounded(C.fill, 12)
+                    k == today -> rounded(C.card, 12, C.primary, 2)
+                    has -> rounded(C.okSoft, 12)
                     else -> null
                 }
-                addView(label("$dnum", 14f, if (sel) Color.WHITE else if (has) Color.parseColor("#0F7A4D") else C.ink, has || sel).apply { gravity = Gravity.CENTER })
+                addView(label("$dnum", 14f, if (sel) Color.WHITE else if (has) C.ok else C.ink, has || sel).apply { gravity = Gravity.CENTER })
                 if (has) addView(View(this@MainActivity).apply { background = rounded(if (sel) Color.WHITE else C.ok, 99) },
                     LinearLayout.LayoutParams(dp(5), dp(5)).apply { topMargin = dp(2) })
                 setOnClickListener { selDay = if (sel) null else k; renderHistory(hist, today) }
@@ -1102,7 +1123,7 @@ class MainActivity : Activity() {
                 if (o == null) addView(label("Sem pacotes registrados neste dia.", 13f, C.mute).apply { setPadding(0, dp(4), 0, 0) })
                 else {
                     val v = dayValue(k, o); val g = o.optInt("pac") * v
-                    addView(label(if (g > 0) money(g) else "—", 24f, Color.parseColor("#0F7A4D"), true).apply { setPadding(0, dp(4), 0, 0) })
+                    addView(label(if (g > 0) money(g) else "—", 24f, C.ok, true).apply { setPadding(0, dp(4), 0, 0) })
                     addView(label("${o.optInt("pac")} pacotes · ${o.optInt("paradas")} paradas" + (if (v > 0) " · R$ ${fmt2(v)} por pacote" else ""), 13.5f, C.ink))
                 }
             }
@@ -1148,7 +1169,7 @@ class MainActivity : Activity() {
                 addView(label("Traga de volta ruas, correções, junções e ganhos salvos em Download/PackRota.", 13f, C.mute).apply { setPadding(0, dp(4), 0, dp(10)) })
                 val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
                 row.addView(label("Restaurar memória", 14f, Color.WHITE, true).apply {
-                    gravity = Gravity.CENTER; setPadding(dp(14), dp(10), dp(14), dp(10)); background = rounded(C.primary, 12); setOnClickListener { pickRestore() }
+                    gravity = Gravity.CENTER; setPadding(dp(14), dp(10), dp(14), dp(10)); background = rounded(C.fill, 12); setOnClickListener { pickRestore() }
                 })
                 row.addView(label("Agora não", 14f, C.mute, true).apply {
                     setPadding(dp(14), dp(10), dp(14), dp(10)); setOnClickListener { prefs.edit().putBoolean("restaurar_dispensado", true).apply(); renderHall() }
@@ -1164,7 +1185,7 @@ class MainActivity : Activity() {
             val ganho = Gains.packages(this, todayKey()) * price()
             fun tile(ic: Int, value: String, cap: String, col: Int, tab: Int, last: Boolean) {
                 row.addView(LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL; background = softCard(18, 6, touchable(rounded(Color.WHITE, 18), Color.argb(30, 47, 75, 255)))
+                    orientation = LinearLayout.VERTICAL; background = softCard(18, 6, touchable(rounded(C.card, 18), Color.argb(30, 47, 75, 255)))
                     setPadding(dp(18), dp(18), dp(18), dp(18)); isClickable = true; setOnClickListener { selectTab(tab) }
                     addView(FrameLayout(this@MainActivity).apply {
                         background = rounded(Color.argb(28, Color.red(col), Color.green(col), Color.blue(col)), 12)
@@ -1212,8 +1233,8 @@ class MainActivity : Activity() {
 
         val ready = readerOk
         col.addView(pill("Abrir app de entregas", R.drawable.ic_scan,
-            if (ready) gradient(C.primary, Color.parseColor("#5B3BFF"), radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
-            else rounded(Color.parseColor("#C9CDE0"), 16), Color.WHITE) {
+            if (ready) gradient(C.fill, C.fill2, radiusDp = 16, orientation = GradientDrawable.Orientation.LEFT_RIGHT)
+            else rounded(C.offFill, 16), Color.WHITE) {
             if (ready) openDeliveryApp(askIfUnknown = true)
             else openGuide()
         }.apply { if (ready) lift(6); minimumHeight = dp(60) },
@@ -1233,14 +1254,14 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         row.addView(label(if (ok) "✓" else n, 13f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = rounded(if (ok) C.ok else C.primary, 99)
+            gravity = Gravity.CENTER; background = rounded(if (ok) C.okFill else C.fill, 99)
         }, LinearLayout.LayoutParams(dp(26), dp(26)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
         txt.addView(label(title, 15f, C.ink, true))
         txt.addView(label(if (ok) "Ativo" else sub, 12f, if (ok) C.ok else C.mute).apply { setPadding(0, dp(3), 0, 0) })
         row.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (!ok) row.addView(label("Ativar", 14f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = touchable(rounded(C.primary, 99)); isClickable = true
+            gravity = Gravity.CENTER; background = touchable(rounded(C.fill, 99)); isClickable = true
             setPadding(dp(16), dp(10), dp(16), dp(10)); setOnClickListener { onClick() }
         })
         return row
@@ -1280,9 +1301,19 @@ class MainActivity : Activity() {
                 chooseDeliveryApp(openAfter = false)
             },
             SheetItem("Enviar direto ao Circuit", (if (sendToCircuit()) "Ligado" else "Desligado") + " · ao gerar o Excel, abre o Circuit (Spoke) sem passar pelo menu", iconRes = R.drawable.ic_download, tint = C.orange, check = sendToCircuit()) { toggleCircuit() },
+            SheetItem("Aparência: " + when (Theme.choice(this)) { Theme.LIGHT -> "clara"; Theme.DARK -> "escura"; else -> "automática" }, "Clara, escura ou igual ao celular", iconRes = if (C.dark) R.drawable.ic_moon else R.drawable.ic_sun, tint = C.primary) { chooseTheme() },
             SheetItem("Guia de ativação", "Passo a passo animado para ligar a leitura e a bolha", iconRes = R.drawable.ic_play, tint = C.primary) { openGuide() },
             SheetItem("Copiar diagnóstico", "Avançado: só se o suporte pedir", iconRes = R.drawable.ic_list, tint = C.mute) { copyDiagnostic() }
         ))
+    }
+
+    private fun chooseTheme() {
+        val now = Theme.choice(this)
+        fun item(v: String, t: String, d: String, ic: Int) = SheetItem(t, d, iconRes = ic, tint = C.primary, check = now == v) { Theme.set(this, v); recreate() }
+        sheet("Aparência", null, listOf(
+            item(Theme.AUTO, "Automática", "Muda junto com o celular", R.drawable.ic_settings),
+            item(Theme.LIGHT, "Clara", "Melhor de dia, no sol", R.drawable.ic_sun),
+            item(Theme.DARK, "Escura", "Melhor à noite, cansa menos a vista", R.drawable.ic_moon)))
     }
 
     private fun copyDiagnostic() {
@@ -1320,7 +1351,7 @@ class MainActivity : Activity() {
         steps.forEachIndexed { i, s ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, dp(5)) }
             r.addView(label("${i + 1}", 13f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = rounded(C.primary, 99)
+                gravity = Gravity.CENTER; background = rounded(C.fill, 99)
             }, LinearLayout.LayoutParams(dp(24), dp(24)))
             r.addView(label(s, 14f, C.mute).apply { setPadding(dp(12), dp(3), 0, 0); setLineSpacing(0f, 1.2f) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1347,7 +1378,7 @@ class MainActivity : Activity() {
             }
             val card = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                background = softCard(20, 7, touchable(rounded(Color.WHITE, 20), Color.argb(25, 47, 75, 255)))
+                background = softCard(20, 7, touchable(rounded(C.card, 20), Color.argb(25, 47, 75, 255)))
                 setPadding(dp(21), dp(21), dp(19), dp(19))
                 isClickable = true
                 setOnClickListener { stopActions(st) }
@@ -1355,18 +1386,18 @@ class MainActivity : Activity() {
             // linha 1: nº da parada · endereço · pacotes
             val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             top.addView(label("$no", 13f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = rounded(if (st.review != null) Color.parseColor("#F59E0B") else C.primary, 99)
+                gravity = Gravity.CENTER; background = rounded(if (st.review != null) C.warnFill else C.fill, 99)
             }, LinearLayout.LayoutParams(dp(32), dp(32)))
             val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
             head.addView(label(st.title, 16f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.1f) })
             val place = listOf(st.district, listOf(st.city, st.state).filter { it.isNotBlank() }.joinToString("/")).filter { it.isNotBlank() }.joinToString(" · ")
             if (place.isNotBlank()) head.addView(label(place, 12.5f, C.mute).apply { setPadding(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             top.addView(head, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val red = Color.parseColor("#D92D20")
+            val red = C.danger
             val n = st.packages
             top.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = rounded(Color.parseColor("#FDECEC"), 99); setPadding(dp(8), dp(4), dp(10), dp(4))
+                background = rounded(C.dangerSoft, 99); setPadding(dp(8), dp(4), dp(10), dp(4))
                 addView(icon(R.drawable.ic_box, red, 14))
                 addView(label("$n", 13f, red, true).apply { setPadding(dp(5), 0, 0, 0) })
                 contentDescription = "$n pacotes"
@@ -1392,8 +1423,8 @@ class MainActivity : Activity() {
 
             // aviso do revisor
             st.review?.let {
-                card.addView(label("⚠ $it", 12f, Color.parseColor("#B45309"), true).apply {
-                    background = rounded(Color.parseColor("#FFF4E5"), 10); setPadding(dp(10), dp(6), dp(10), dp(6))
+                card.addView(label("⚠ $it", 12f, C.warn, true).apply {
+                    background = rounded(C.warnSoft, 10); setPadding(dp(10), dp(6), dp(10), dp(6))
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
             }
             wrap.addView(card)
@@ -1455,7 +1486,7 @@ class MainActivity : Activity() {
         if (others.isEmpty()) return
         sheet("Juntar com qual parada?", st.title, others.map { o ->
             SheetItem(o.title, listOf(o.district, "${o.packages} pac.", if (sameStreet(o)) "mesma rua" else "").filter { it.isNotBlank() }.joinToString(" · "),
-                badge = "${stopNo[o] ?: ""}", badgeColor = if (sameStreet(o)) C.orange else C.primary) {
+                badge = "${stopNo[o] ?: ""}", badgeColor = if (sameStreet(o)) C.orangeFill else C.fill) {
                 Organizer.merge(this, st, o); refresh()
                 Toast.makeText(this, "Paradas juntadas. O PackRota vai lembrar disso.", Toast.LENGTH_SHORT).show()
             }
@@ -1474,7 +1505,7 @@ class MainActivity : Activity() {
         pending = true
         if (running) return
         running = true
-        worker.execute(::compute)
+        runCatching { worker.execute(::compute) }      // a tela pode estar fechando
     }
 
     private fun compute() {
@@ -1506,7 +1537,7 @@ class MainActivity : Activity() {
         statusText.text = if (direct) "Leitura ativa" else "Leitura desligada"
         val appName = deliveryPkg()?.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
         appLine.text = android.text.Html.fromHtml(
-            "Ao iniciar, abre: <b>" + android.text.TextUtils.htmlEncode(appName ?: "escolher app") + "</b> &nbsp;<font color='#2F4BFF'>trocar</font>",
+            "Ao iniciar, abre: <b>" + android.text.TextUtils.htmlEncode(appName ?: "escolher app") + "</b> &nbsp;<font color='#${"%06X".format(C.primary and 0xFFFFFF)}'>trocar</font>",
             android.text.Html.FROM_HTML_MODE_LEGACY)
         renderMainButton()
         renderHall()
@@ -1514,9 +1545,9 @@ class MainActivity : Activity() {
         // guia Paradas: filtros
         chipAll.text = "Todas (${stops.size})"
         chipReview.text = "⚠ Revisar ($review)"
-        chipAll.background = rounded(if (!onlyReview) C.primary else Color.WHITE, 99, if (!onlyReview) null else C.line)
+        chipAll.background = rounded(if (!onlyReview) C.fill else C.card, 99, if (!onlyReview) null else C.line)
         chipAll.setTextColor(if (!onlyReview) Color.WHITE else C.ink)
-        chipReview.background = rounded(if (onlyReview) Color.parseColor("#F59E0B") else Color.WHITE, 99, if (onlyReview) null else C.line)
+        chipReview.background = rounded(if (onlyReview) C.warnFill else C.card, 99, if (onlyReview) null else C.line)
         chipReview.setTextColor(if (onlyReview) Color.WHITE else C.ink)
         paradasEmpty.text = if (onlyReview && stops.isNotEmpty()) "Nada para revisar. Tudo certo!" else "Nenhuma parada ainda. Use a guia Painel para ler a lista do app de entregas."
         paradasEmpty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
@@ -1582,7 +1613,7 @@ class MainActivity : Activity() {
     private class SheetItem(
         val title: String, val sub: String? = null,
         val icon: android.graphics.drawable.Drawable? = null, val iconRes: Int = 0, val tint: Int = C.primary,
-        val badge: String? = null, val badgeColor: Int = C.primary, val titleColor: Int = C.ink, val check: Boolean = false,
+        val badge: String? = null, val badgeColor: Int = C.fill, val titleColor: Int = C.ink, val check: Boolean = false,
         val onClick: () -> Unit
     )
 
@@ -1593,7 +1624,7 @@ class MainActivity : Activity() {
         val r = dp(26).toFloat()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            background = GradientDrawable().apply { setColor(C.cardHi); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
             setPadding(dp(18), dp(10), dp(18), dp(18))
         }
         root.addView(View(this).apply { background = rounded(C.line, 99) },

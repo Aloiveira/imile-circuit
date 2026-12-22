@@ -126,7 +126,9 @@ object Store {
         items[i] = items[i].copy(manual = if (n == items[i].count.coerceAtLeast(1)) 0 else n.coerceIn(0, 999)); save(ctx)
     }
 
+    // guardado (criptografado) no celular: se o sistema fechar o app, o que você removeu não volta sozinho
     private val removed = HashSet<String>()
+    private fun saveRemoved(ctx: Context) { runCatching { ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("removidas", if (removed.isEmpty()) null else Vault.encrypt(JSONArray(removed.toList()).toString())).apply() } }
     private fun seenKeys() = seen.map { key(items[it]) }
     private fun restoreSeen(keys: List<String>) { seen.clear(); keys.forEach { k -> byKey[k]?.let { seen += it } } }
 
@@ -140,13 +142,13 @@ object Store {
     fun removeAll(ctx: Context, list: List<Delivery>) {
         load(ctx)
         val keys = list.map { key(it) }.toSet()
-        removed += keys
+        removed += keys; saveRemoved(ctx)
         val k = seenKeys()
         if (items.removeAll { key(it) in keys }) { reindex(); restoreSeen(k); save(ctx) }
     }
 
     @Synchronized
-    fun clear(ctx: Context) { load(ctx); seen.clear(); removed.clear(); items.clear(); listId = newId(); reindex(); save(ctx) }
+    fun clear(ctx: Context) { load(ctx); seen.clear(); removed.clear(); saveRemoved(ctx); items.clear(); listId = newId(); reindex(); save(ctx) }
     private fun newId() = System.currentTimeMillis().toString(36)
 
     private fun load(ctx: Context) {
@@ -168,6 +170,7 @@ object Store {
             }
         }
         reindex()
+        runCatching { ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("removidas", null)?.let { Vault.decrypt(it) }?.let { r -> val a = JSONArray(r); for (k in 0 until a.length()) removed += a.getString(k) } }
         // lista de versão antiga (sem criptografia, sem dia ou sem identificador): grava já no formato novo
         if (s != null && (!stored.startsWith("v1:") || !ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains("lista_id"))) save(ctx)
     }

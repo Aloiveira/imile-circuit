@@ -18,8 +18,9 @@ object Route {
 
     class Plan(val order: List<String>, val first: String?, val last: String?)
 
-    fun load(ctx: Context, listId: String): Plan? = runCatching {
-        val o = JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("plano", null) ?: return null)
+    fun load(ctx: Context, listId: String): Plan? = read(ctx, listId, "plano")
+    private fun read(ctx: Context, listId: String, key: String): Plan? = runCatching {
+        val o = JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return null)
         if (o.optString("lista") != listId) return null
         val a = o.getJSONArray("ordem")
         Plan((0 until a.length()).map { a.getString(it) }, o.optString("primeira").ifEmpty { null }, o.optString("ultima").ifEmpty { null })
@@ -29,6 +30,13 @@ object Route {
         val o = JSONObject().put("lista", listId).put("ordem", JSONArray(p.order)).put("primeira", p.first ?: "").put("ultima", p.last ?: "")
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("plano", o.toString()).apply()
     }
+    /** A ordem anterior, para o "Desfazer" valer mesmo depois de sair do mapa. */
+    fun saveBefore(ctx: Context, listId: String, p: Plan?) {
+        val now = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (p == null) { now.edit().remove("antes").apply(); return }
+        now.edit().putString("antes", JSONObject().put("lista", listId).put("ordem", JSONArray(p.order)).put("primeira", p.first ?: "").put("ultima", p.last ?: "").toString()).apply()
+    }
+    fun loadBefore(ctx: Context, listId: String): Plan? = read(ctx, listId, "antes")
     fun clear(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
 
     /** Põe as paradas na ordem guardada. Parada nova entra onde o desvio é menor; nenhuma fica de fora. */
