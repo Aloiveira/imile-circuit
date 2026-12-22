@@ -1335,7 +1335,7 @@ class MainActivity : Activity() {
             "Na guia Bipagem, confira os pacotes e escreva o número da parada em cada um."
         )
         steps.forEachIndexed { i, s ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, dp(5)) }
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; setPadding(0, dp(5), 0, dp(5)) }
             r.addView(label("${i + 1}", 14f, Color.WHITE, true).apply {
                 gravity = Gravity.CENTER; background = rounded(C.fill, 99)
             }, LinearLayout.LayoutParams(dp(28), dp(28)))

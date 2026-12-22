@@ -158,7 +158,8 @@ class Ask(private val ctx: Context, private val kind: Kind, private val title: S
     /** Cartão que rola inteiro; os botões ficam presos embaixo enquanto houver altura (sem teclado apertando a tela). */
     private class Card(ctx: Context, inner: View, private val foot: View, private val line: View, private val turned: (Configuration) -> Unit) : ScrollView(ctx) {
         init {
-            background = ctx.rounded(C.cardHi, 24, if (C.dark) C.line else null); clipToOutline = true
+            background = ctx.rounded(C.cardHi, 24); clipToOutline = true
+            if (C.dark) foreground = ctx.rounded(Color.TRANSPARENT, 24, C.line)      // por cima de tudo, para a borda dar a volta inteira
             addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(inner, LinearLayout.LayoutParams(FILL, WRAP)); addView(foot, LinearLayout.LayoutParams(FILL, WRAP)) }, LayoutParams(FILL, WRAP))
         }
         private fun pinned() = height >= foot.height + context.dp(140)

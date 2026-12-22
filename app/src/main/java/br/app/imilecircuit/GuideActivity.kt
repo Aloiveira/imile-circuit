@@ -165,7 +165,7 @@ class GuideActivity : Activity() {
                 link("Não achei essa opção") { ir(Setup.semOpcao(estado().buscas)) }; voltar()
             }
             Passo.ACHAR1 -> {
-                titulo("1 de 3"); texto("Toque em *PackRota* na lista. Espere o aviso. Toque em *OK* e volte.")
+                titulo("1 de 3"); texto("Ache *PackRota* na lista (desça a tela, se precisar) e toque nele. Espere o aviso. Toque em *OK* e volte.")
                 desenho(Cena.AVISO) { abre(Tela.AVISO) }
                 botao("ABRIR A LISTA") { abre(Tela.AVISO) }; voltar()
             }
@@ -210,7 +210,7 @@ class GuideActivity : Activity() {
 
     private fun passosDaChave() {
         numero(1, "Toque em *ABRIR A TELA*.")
-        numero(2, "Ache *PackRota – leitura de entregas*. Não achou? Toque em *${Setup.secao(marca)}*. O nome pode ser outro.")
+        numero(2, "Ache *PackRota – leitura de entregas*. Não achou? *Desça a tela* e toque em *${Setup.secao(marca)}*. O nome pode ser outro.")
         numero(3, "Ligue a chave e toque em *Permitir*.")
     }
 
@@ -308,7 +308,7 @@ class GuideActivity : Activity() {
         text = rico(t); setLineSpacing(0f, 1.25f); background = rounded(C.soft, 16); setPadding(dp(16), dp(12), dp(16), dp(12))
     }, 14)
     private fun linha(marca: View, t: String) = poe(LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; addView(marca)
+        orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; addView(marca)
         addView(label("", 18f, C.ink).apply { text = rico(t); setLineSpacing(0f, 1.25f); setPadding(dp(12), dp(3), 0, 0) }, LinearLayout.LayoutParams(0, WRAP, 1f))
     }, 12)
     private fun numero(n: Int, t: String) = linha(label("$n", 18f, Color.WHITE, strong = true).apply {
