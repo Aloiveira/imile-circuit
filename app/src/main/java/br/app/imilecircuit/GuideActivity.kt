@@ -61,6 +61,9 @@ class GuideActivity : Activity() {
     /** Letra grande ou tela baixa: só o botão principal fica preso embaixo; o resto rola. */
     private val apertado get() = letra > 1.3f || resources.configuration.screenHeightDp < 600
 
+    /** A pessoa acabou de tocar em "Pedir ajuda": uma volta antiga pendente não pode trocar a tela. */
+    private var pediuAjuda = false
+
     private fun ligada() = ReaderService.isEnabled(this)
     private fun ativa() = ReaderService.instance != null
     private fun estado() = Setup.estado(this, Build.VERSION.SDK_INT, ligada(), ativa(), desde > 0 && SystemClock.elapsedRealtime() - desde >= Setup.ESPERA_MS)
@@ -88,10 +91,11 @@ class GuideActivity : Activity() {
         root.addView(pe, LinearLayout.LayoutParams(FULL, WRAP))
         setContentView(root)
         ajuda = savedInstanceState?.getBoolean(AJUDA) ?: intent.getBooleanExtra(AJUDA, false)
+        pediuAjuda = savedInstanceState == null && ajuda
     }
 
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putBoolean(AJUDA, ajuda) }
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); ajuda = i.getBooleanExtra(AJUDA, false) }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); ajuda = i.getBooleanExtra(AJUDA, false); pediuAjuda = ajuda }
 
     override fun onResume() {
         super.onResume()
@@ -106,7 +110,8 @@ class GuideActivity : Activity() {
         if (!on || up) desde = 0L else if (desde == 0L) desde = SystemClock.elapsedRealtime()
         visto = on to up
         val e = estado()
-        if (e.tela != null) ajuda = false           // voltou de uma tela do Android: o que vale é o próximo passo
+        if (e.tela != null && !pediuAjuda) ajuda = false           // voltou de uma tela do Android: o que vale é o próximo passo
+        pediuAjuda = false
         passo = Setup.voltou(this, e)
         mostra()
         main.removeCallbacks(vigia); if (passo != Passo.PRONTO) main.postDelayed(vigia, 500)

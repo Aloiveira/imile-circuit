@@ -322,9 +322,9 @@ class MainActivity : Activity() {
         statusText = label("", 14f, Color.WHITE, true).apply { setPadding(dp(8), 0, 0, 0) }
         chip.addView(statusDot); chip.addView(statusText)
         statusChip = chip
-        // ao lado do nome; com a letra do celular grande, embaixo dele
+        // ao lado do nome; com a letra do celular grande ou tela estreita, embaixo dele
         val wrap = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        if (resources.configuration.fontScale > 1f) titles.addView(chip, wrap.apply { topMargin = dp(6) }) else top.addView(chip, wrap)
+        if (resources.configuration.fontScale > 1f || resources.configuration.screenWidthDp < 360) titles.addView(chip, wrap.apply { topMargin = dp(6) }) else top.addView(chip, wrap)
 
         // números: só pacotes e paradas (guias Coleta e Resumo)
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1266,6 +1266,7 @@ class MainActivity : Activity() {
 
     /** A bolha usa a janela da leitura; em algum celular pode precisar também desta permissão. */
     private fun bubbleHelp() {
+        if (leitura() != Setup.Leitura.ATIVA) { openGuide(); return }   // sem a leitura não há bolha: o guia mostra o que falta
         if (Settings.canDrawOverlays(this)) {
             Ask(this, Ask.Kind.INFO, "A bolha não aparece?", "A permissão já está ligada. No Painel, toque em Abrir app de entregas. A bolha volta com a lista aberta.").main("Entendi").show(); return
         }

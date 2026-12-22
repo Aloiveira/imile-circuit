@@ -226,7 +226,7 @@ class MapActivity : Activity() {
             active >= 0 -> "Grupo ${active + 1}: circule para pôr mais paradas, ou toque nelas na ordem 1, 2, 3."
             g.isEmpty() -> "Circule com o dedo as paradas do 1º grupo. Dois dedos movem o mapa."
             else -> "Circule as paradas do ${g.size + 1}º grupo, ou calcule a rota."
-        }, 13f, C.mute).apply { setLineSpacing(0f, 1.15f); minLines = 2 })
+        }, 14f, C.mute).apply { setLineSpacing(0f, 1.15f); minLines = 2 })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
         fun chip(n: String, text: String, color: Int, on: Boolean, act: () -> Unit) = chips.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(7), 0, dp(14), 0)

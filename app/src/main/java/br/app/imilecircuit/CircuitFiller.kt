@@ -282,10 +282,11 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
             b.addView(ScrollView(svc).apply { addView(svc.label(res.body, 16f, C.mute).apply { setLineSpacing(0f, 1.25f) }) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (lines > 9) svc.dp(260) else ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = svc.dp(10) })
         }
-        val row = LinearLayout(svc).apply { gravity = Gravity.END }
+        val pilha = svc.resources.configuration.fontScale > 1.2f     // letra grande: um botão embaixo do outro
+        val row = LinearLayout(svc).apply { gravity = Gravity.END; if (pilha) orientation = LinearLayout.VERTICAL }
         if (!res.all) row.addView(button("Tentar de novo", C.fill) { pending = null; hide(); start() })
         row.addView(button("Fechar", C.offFill) { pending = null; hide(); if (res.all) CircuitPlan.dismiss(svc, true) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = svc.dp(8) })
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (pilha) topMargin = svc.dp(8) else marginStart = svc.dp(8) })
         b.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = svc.dp(14) })
         show(b, svc.resources.displayMetrics.widthPixels - svc.dp(32), false) { gravity = Gravity.CENTER }
     }
