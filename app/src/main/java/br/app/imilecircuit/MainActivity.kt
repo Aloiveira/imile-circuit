@@ -1678,7 +1678,7 @@ class MainActivity : Activity() {
     }
     private lateinit var circuitLine: TextView
     private fun renderCircuitLine() {
-        circuitLine.text = if (sendToCircuit()) "✓ Abre direto no Circuit (Spoke) · tocar para desligar" else "Você escolhe para onde enviar · tocar para abrir direto no Circuit"
+        circuitLine.text = if (sendToCircuit()) "✓ Abre direto no Circuit (Spoke) · tocar para desligar\nLá, marque só Notes e toque em ⋮ → Pular otimização" else "Você escolhe para onde enviar · tocar para abrir direto no Circuit"
     }
 
     private fun export() {
@@ -1702,7 +1702,7 @@ class MainActivity : Activity() {
             val f = File(dir, name)
             f.outputStream().use { Xlsx.write(it, rows) }
             val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-            Toast.makeText(this, if (saved) "${Day.stops(now.route.size)} · ${Day.packs(now.packages)}. Confira se o Circuit mostra o mesmo." else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (saved) "${Day.stops(now.route.size)} · ${Day.packs(now.packages)}. Para manter esta ordem no Circuit: ⋮ → Pular otimização." else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
