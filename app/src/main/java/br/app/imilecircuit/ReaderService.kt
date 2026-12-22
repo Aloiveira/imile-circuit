@@ -143,7 +143,7 @@ class ReaderService : AccessibilityService() {
 
     private fun wake(i: Int) {
         if (!running || scanning) return
-        runCatching { checkVisibility() }
+        runCatching { checkVisibility() }.onFailure { android.util.Log.w("PackRota", "bolha: $it") }
         if (overlay == null && i < 16) main.postDelayed({ wake(i + 1) }, 250)
     }
 
@@ -190,11 +190,14 @@ class ReaderService : AccessibilityService() {
      * Mostra a bolha sempre que o app de entregas estiver na tela, e esconde fora dele.
      * Olha a janela de APLICATIVO ativa (ignora a própria bolha, notificações, teclado e barra do sistema).
      */
+    private var lastActive: String? = ""
     private fun checkVisibility() {
         val target = prefsPkg()?.also { deliveryPkg = it } ?: deliveryPkg ?: return
         // a bolha pode ter sido tirada pelo sistema: recria
         if (overlay != null && overlay?.isAttachedToWindow == false && SystemClock.uptimeMillis() - overlayAt > 2000) { overlay = null; bubble = null; feedback = null; countView = null }
-        val active = activeAppPackage() ?: return
+        val active = activeAppPackage() 
+        if (active != lastActive) { lastActive = active; android.util.Log.d("PackRota", "tela: $active, bolha ${if (overlay != null) "aberta" else "fechada"}, X ${isClosed()}") }
+        if (active == null) return
         when {
             active == target -> if (overlay == null && !isClosed()) showOverlay()
             active == packageName -> { stopScan(null); hideOverlay() }
@@ -219,7 +222,7 @@ class ReaderService : AccessibilityService() {
     private val watchdog = object : Runnable {
         override fun run() {
             if (!running) return
-            if (!scanning) runCatching { checkVisibility() }     // nunca para de vigiar, mesmo com erro
+            if (!scanning) runCatching { checkVisibility() }.onFailure { android.util.Log.w("PackRota", "bolha: $it") }     // nunca para de vigiar, mesmo com erro
             main.postDelayed(this, 700)
         }
     }

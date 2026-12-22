@@ -1,5 +1,6 @@
 package br.app.imilecircuit
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,6 +21,7 @@ class RouteMapView(ctx: Context) : View(ctx) {
     var onTap: ((Organizer.Stop) -> Unit)? = null
     private var dots: List<Dot> = emptyList()
     private var line: List<Dot> = emptyList()
+    private var drawOrder: List<Dot> = emptyList()
     private var labels: Map<Organizer.Stop, String> = emptyMap()
     private var selected: Organizer.Stop? = null
     private var streets: Path? = null
@@ -28,8 +30,8 @@ class RouteMapView(ctx: Context) : View(ctx) {
     private var scale = 1f; private var tx = 0f; private var ty = 0f; private var fitted = false
     private val den = ctx.resources.displayMetrics.density
 
-    private val pStreet = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.parseColor("#D3D9E8") }
-    private val pLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 2.6f * den; color = Color.parseColor("#7F90FF") }
+    private val pStreet = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.parseColor("#C9D1E3") }
+    private val pLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 3.2f * den; color = Color.parseColor("#2F4BFF") }
     private val pDot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; color = Color.WHITE; isFakeBoldText = true }
 
@@ -49,10 +51,21 @@ class RouteMapView(ctx: Context) : View(ctx) {
             Dot(x(p) + (n % 3) * 9f * (if (n > 0) 1 else 0), y(p) + (n / 3) * 9f + (if (n > 0) 5f else 0f), s)
         }
         val by = dots.associateBy { it.stop }
+        drawOrder = dots.asReversed().sortedBy { it.stop === selected }      // a escolhida por cima das vizinhas
         line = route.mapNotNull { by[it] }; this.labels = labels; this.selected = selected
         if (!fitted && width > 0) fit()
         invalidate()
     }
+
+    // a linha da rota se desenha só quando uma ordem nova é calculada; qualquer toque termina na hora
+    private var progress = 1f
+    private var reveal: ValueAnimator? = null
+    fun reveal() {
+        reveal?.cancel()
+        reveal = ValueAnimator.ofFloat(0f, 1f).apply { duration = 350; addUpdateListener { progress = it.animatedValue as Float; invalidate() }; start() }
+    }
+    private fun stopReveal() { reveal?.cancel(); reveal = null; progress = 1f }
+    override fun onDetachedFromWindow() { stopReveal(); super.onDetachedFromWindow() }
 
     fun background(p: Path) { streets = p; invalidate() }
 
@@ -97,11 +110,15 @@ class RouteMapView(ctx: Context) : View(ctx) {
             pStreet.strokeWidth = (if (scale > 0.25f * den) 5f else 1.6f) * den / scale
             c.save(); c.concat(m); c.drawPath(p, pStreet); c.restore()
         }
-        val route = Path(); line.forEachIndexed { i, d -> if (i == 0) route.moveTo(sx(d), sy(d)) else route.lineTo(sx(d), sy(d)) }
-        c.drawPath(route, pLine)
+        val upTo = progress * (line.size - 1)
+        for (i in 1 until line.size) {
+            val f = (upTo - i + 1).coerceIn(0f, 1f); if (f == 0f) break
+            val a = line[i - 1]; val b = line[i]; val ax = sx(a); val ay = sy(a)
+            c.drawLine(ax, ay, ax + (sx(b) - ax) * f, ay + (sy(b) - ay) * f, pLine)
+        }
         val r = (if (scale * 60 > 14 * den) 13f else 8f) * den
         val firstDot = line.firstOrNull(); val lastDot = line.lastOrNull()
-        for (d in dots.asReversed()) {
+        for (d in drawOrder) {
             val px = sx(d); val py = sy(d)
             if (px < -r || py < -r || px > width + r || py > height + r) continue
             val t = labels[d.stop].orEmpty(); val sel = d.stop === selected; val rr = if (sel) r * 1.45f else r
@@ -128,10 +145,14 @@ class RouteMapView(ctx: Context) : View(ctx) {
         override fun onDoubleTap(e: MotionEvent): Boolean { zoomBy(1.9f, e.x, e.y); return true }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             val d = dots.minByOrNull { hypot(sx(it) - e.x, sy(it) - e.y) } ?: return false
-            if (hypot(sx(d) - e.x, sy(d) - e.y) < 30 * den) { performClick(); onTap?.invoke(d.stop) }
+            if (hypot(sx(d) - e.x, sy(d) - e.y) >= 30 * den) return true
+            // várias paradas encavaladas: aproxima, em vez de escolher a errada
+            val crowded = dots.any { it !== d && hypot(sx(it) - sx(d), sy(it) - sy(d)) < 13 * den }
+            if (crowded && scale < 7f) { zoomBy(2.6f, e.x, e.y); return true }
+            performClick(); onTap?.invoke(d.stop)
             return true
         }
     })
     override fun performClick(): Boolean { super.performClick(); return true }
-    override fun onTouchEvent(e: MotionEvent): Boolean { zoom.onTouchEvent(e); if (!zoom.isInProgress) taps.onTouchEvent(e); return true }
+    override fun onTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_DOWN && progress < 1f) stopReveal(); zoom.onTouchEvent(e); if (!zoom.isInProgress) taps.onTouchEvent(e); return true }
 }

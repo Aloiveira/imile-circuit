@@ -30,6 +30,10 @@ class BubbleView(ctx: Context) : View(ctx) {
     private val pause = ctx.getDrawable(R.drawable.ic_pause)!!.mutate().apply { setTint(Color.WHITE) }
     private val arc = RectF()
     private var angle = 0f
+    // prontos uma vez só: recriar a cada quadro do anel girando gastava à toa
+    private fun shade(a: String, b: String) = LinearGradient(5 * d, 5 * d, 55 * d, 55 * d, Color.parseColor(a), Color.parseColor(b), Shader.TileMode.CLAMP)
+    private val reading = shade("#3D5BFF", "#1F2FC4")
+    private val idle = shade("#FF9A3D", "#EE5A1F")
     private var pulse = 0f
 
     private val spin = ValueAnimator.ofFloat(0f, 360f).apply {
@@ -56,10 +60,8 @@ class BubbleView(ctx: Context) : View(ctx) {
             fill.color = Color.argb((90 * (1 - pulse)).toInt(), 255, 138, 42)
             c.drawCircle(cx, cy, r + 5 * d * pulse, fill)
         }
-        val colors = if (auto) intArrayOf(Color.parseColor("#3D5BFF"), Color.parseColor("#1F2FC4"))
-                     else intArrayOf(Color.parseColor("#FF9A3D"), Color.parseColor("#EE5A1F"))
         fill.color = Color.WHITE   // opaco: o pulso deixava a tinta transparente e a bolinha sumia
-        fill.shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, colors, null, Shader.TileMode.CLAMP)
+        fill.shader = if (auto) reading else idle
         c.drawCircle(cx, cy, r, fill)
         fill.shader = null
         if (auto) {

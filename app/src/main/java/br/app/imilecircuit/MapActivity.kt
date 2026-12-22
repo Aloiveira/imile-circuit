@@ -35,7 +35,7 @@ class MapActivity : Activity() {
         window.statusBarColor = C.deep
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg); fitsSystemWindows = true }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(C.deep); setPadding(dp(8), dp(8), dp(14), dp(10)) }
-        top.addView(icon(R.drawable.ic_close, Color.WHITE, 24).apply { contentDescription = "Voltar"; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { finish() } }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        top.addView(icon(R.drawable.ic_close, Color.WHITE, 24).apply { contentDescription = "Voltar"; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { leave() } }, LinearLayout.LayoutParams(dp(48), dp(48)))
         val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, 0, 0) }
         title = label("Rota", 18f, Color.WHITE, true); sub = label("Calculando…", 12.5f, Color.parseColor("#C9D2FF")); t.addView(title); t.addView(sub)
         top.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -47,6 +47,16 @@ class MapActivity : Activity() {
         root.addView(panel); setContentView(root)
         load()
     }
+    /** Sair ou cancelar com a ordem à mão pela metade: pergunta antes de perder o trabalho. */
+    private fun dropHand(then: () -> Unit) {
+        val n = hand?.size ?: 0
+        if (n == 0) { then(); return }
+        AlertDialog.Builder(this).setTitle("Descartar a ordem à mão?").setMessage("Você já escolheu ${Day.stops(n)}.")
+            .setPositiveButton("Descartar") { _, _ -> then() }.setNegativeButton("Continuar montando", null).show()
+    }
+    private fun leave() = when { hand != null -> dropHand { hand = null; draw() }; selected != null -> { selected = null; draw() }; else -> finish() }
+    @Deprecated("Deprecated in Java") override fun onBackPressed() = leave()
+
     override fun onDestroy() { worker.shutdownNow(); super.onDestroy() }
     private fun ui(f: () -> Unit) = runOnUiThread { if (!isFinishing && !isDestroyed) f() }
 
@@ -54,7 +64,7 @@ class MapActivity : Activity() {
         val d = Day.load(this); val plan = Route.load(this, Store.listId(this))
         val r = d.route      // abrir o mapa não muda a ordem: os números podem já estar escritos nos pacotes
         ui {
-            day = d; route = r; first = plan?.first; last = plan?.last
+            day = d; route = r; first = plan?.first; last = plan?.last; prevFirst = first; prevLast = last
             val p = r.mapNotNull { it.pos }
             if (p.isNotEmpty()) map.origin(p.map { it.first }.average() to p.map { it.second }.average())
             draw()
@@ -89,7 +99,8 @@ class MapActivity : Activity() {
 
     private fun mainPanel(off: Int) {
         panel.addView(label("Toque numa parada para escolher a primeira, a última ou mudar de lugar.", 12.5f, C.mute))
-        if (off > 0) panel.addView(label("Ver ${Day.stops(off)} sem posição no mapa", 12.5f, C.orange, true).apply { setPadding(0, dp(6), 0, 0); setOnClickListener { listOff() } })
+        if (off > 0) panel.addView(label("Ver ${Day.stops(off)} sem posição no mapa", 12.5f, C.orangeInk, true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44); setOnClickListener { listOff() } })
+        before?.let { b -> row(button("Desfazer a última ordem", false) { route = b.first; first = b.second; last = b.third; before = null; keep(); draw() }) }
         row(button("Ordem automática", true) { auto(emptyList()) }, button("Montar à mão", false) { hand = mutableListOf(); selected = null; draw() })
     }
 
@@ -105,7 +116,7 @@ class MapActivity : Activity() {
 
     private fun handPanel(h: MutableList<Organizer.Stop>) {
         panel.addView(label("${h.size} de ${route.size} escolhidas" + (h.lastOrNull()?.let { " · última: ${it.title}" } ?: ""), 14f, C.ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-        row(button("Desfazer", false) { if (h.isNotEmpty()) h.removeAt(h.size - 1); draw() }, button("Cancelar", false) { hand = null; draw() })
+        row(button("Desfazer", false) { if (h.isNotEmpty()) h.removeAt(h.size - 1); draw() }, button("Cancelar", false) { dropHand { hand = null; draw() } })
         row(button(if (h.size >= route.size) "Salvar ordem" else "Completar o resto e salvar", true) {
             if (h.isEmpty()) Toast.makeText(this, "Toque na primeira parada do mapa", Toast.LENGTH_SHORT).show() else auto(h.toList())
         })
@@ -117,7 +128,8 @@ class MapActivity : Activity() {
         draw()
     }
 
-    private fun ends(f: String?, l: String?) { first = f; last = l; selected = null; auto(emptyList()) }
+    private var prevFirst: String? = null; private var prevLast: String? = null
+    private fun ends(f: String?, l: String?) { prevFirst = first; prevLast = last; first = f; last = l; selected = null; auto(emptyList()) }
 
     /** Refaz a ordem respeitando o que foi escolhido: [chosen] no começo, ou a primeira e a última marcadas. */
     private fun auto(chosen: List<Organizer.Stop>) {
@@ -126,12 +138,14 @@ class MapActivity : Activity() {
             .setPositiveButton("Mudar") { _, _ -> renumberOk = true; reorder(chosen) }.setNegativeButton("Cancelar") { _, _ -> draw() }.show()
     }
     private var renumberOk = false
+    private var before: Triple<List<Organizer.Stop>, String?, String?>? = null      // para desfazer
     private fun reorder(chosen: List<Organizer.Stop>) {
-        val all = route; sub.text = "Calculando…"
+        val all = route; val oldFirst = prevFirst; val oldLast = prevLast; sub.text = "Calculando…"
         worker.execute {
             val head = chosen.ifEmpty { all.filter { it.id == first }.take(1) }
             val r = Route.optimize(all, head, all.firstOrNull { it.id == last && it !in chosen })
-            ui { route = r; if (chosen.isNotEmpty()) { first = chosen.first().id; if (chosen.any { it.id == last }) last = null }; hand = null; keep(); draw() }
+            ui { before = Triple(all, oldFirst, oldLast); route = r; if (chosen.isNotEmpty()) { first = chosen.first().id; if (chosen.any { it.id == last }) last = null }; hand = null; prevFirst = first; prevLast = last; keep(); draw()
+                map.reveal(); map.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }
         }
     }
 

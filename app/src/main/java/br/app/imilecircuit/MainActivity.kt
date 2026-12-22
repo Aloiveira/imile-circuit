@@ -116,13 +116,13 @@ class MainActivity : Activity() {
             val out = tabViews[old]; val inn = tabViews[currentTab]
             tabViews.forEachIndexed { k, v -> if (k != old && k != currentTab) { v.animate().cancel(); v.visibility = View.GONE } }
             out.animate().cancel()
-            out.animate().translationX(-dir * w * 0.22f).alpha(0f).setDuration(170)
+            out.animate().translationX(-dir * w * 0.22f).alpha(0f).setDuration(100)
                 .setInterpolator(android.view.animation.AccelerateInterpolator(1.2f))
                 .withEndAction { out.visibility = View.GONE; out.translationX = 0f; out.alpha = 1f }.start()
             inn.animate().cancel()
             if (inn.visibility != View.VISIBLE || inn.alpha == 1f && inn.translationX == 0f) { inn.translationX = dir * w * 0.22f; inn.alpha = 0f }
             inn.visibility = View.VISIBLE
-            inn.animate().translationX(0f).alpha(1f).setDuration(240).setStartDelay(40)
+            inn.animate().translationX(0f).alpha(1f).setDuration(200).setStartDelay(0)
                 .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
         } else {
             tabViews.forEachIndexed { k, v -> v.animate().cancel(); v.translationX = 0f; v.alpha = 1f; v.visibility = if (k == currentTab) View.VISIBLE else View.GONE }
@@ -375,6 +375,7 @@ class MainActivity : Activity() {
     private lateinit var suggestBox: LinearLayout
 
     /** Bloco "Mesma parada?": pares parecidos para você confirmar. */
+    private var allPairs = false      // mostra um par por vez, para a lista não ficar lá embaixo
     private fun renderSuggestions() {
         suggestBox.removeAllViews()
         val list = sugs
@@ -385,7 +386,7 @@ class MainActivity : Activity() {
         }
         c.addView(label("Mesma parada?", 16f, C.orangeInk, true))
         c.addView(label("Estes pares parecem ser o mesmo lugar. Confirme para o Excel sair certo.", 12f, C.orangeInk).apply { setPadding(0, dp(3), 0, dp(6)) })
-        list.forEach { sg ->
+        (if (allPairs) list else list.take(1)).forEach { sg ->
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 14); setPadding(dp(12), dp(10), dp(12), dp(10))
             }
@@ -400,16 +401,19 @@ class MainActivity : Activity() {
             r.addView(label(sg.why, 11.5f, C.mute).apply { setPadding(0, dp(4), 0, dp(8)) })
             val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             btns.addView(label("Juntar", 14f, Color.WHITE, true).apply {
-                gravity = Gravity.CENTER; background = touchable(rounded(C.primary, 12)); setPadding(0, dp(10), 0, dp(10)); isClickable = true
+                gravity = Gravity.CENTER; background = touchable(rounded(C.primary, 12)); setPadding(0, dp(14), 0, dp(14)); isClickable = true
                 setOnClickListener { Organizer.merge(this@MainActivity, sg.a, sg.b); refresh() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
             btns.addView(label("Não", 14f, C.ink, true).apply {
-                gravity = Gravity.CENTER; background = touchable(rounded(Color.WHITE, 12, C.line, 1), Color.argb(30, 0, 0, 0)); setPadding(0, dp(10), 0, dp(10)); isClickable = true
+                gravity = Gravity.CENTER; background = touchable(rounded(Color.WHITE, 12, C.line, 1), Color.argb(30, 0, 0, 0)); setPadding(0, dp(14), 0, dp(14)); isClickable = true
                 setOnClickListener { Organizer.reject(this@MainActivity, sg.a, sg.b); refresh() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             r.addView(btns)
             c.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         }
+        if (list.size > 1) c.addView(label(if (allPairs) "Mostrar só um" else "Ver mais ${list.size - 1}", 14f, C.orangeInk, true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(12)); setOnClickListener { allPairs = !allPairs; renderSuggestions() }
+        })
         suggestBox.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
     }
 
@@ -466,7 +470,7 @@ class MainActivity : Activity() {
     private fun renderCheck() {
         val d = day
         checkLine.visibility = if (d.items.isEmpty()) View.GONE else View.VISIBLE
-        checkLine.setTextColor(if (d.problem != null) C.danger else C.ok)
+        checkLine.setTextColor(if (d.problem != null) C.danger else Color.parseColor("#0F7A4D"))
         checkLine.text = d.problem?.let { "⚠ $it" } ?: ("✓ Conferido: ${Day.stops(d.route.size)} · ${Day.packs(d.packages)} na rota" +
             if (d.out.isEmpty()) "" else "\n${Day.stops(d.out.size)} · ${Day.packs(d.outPackages)} fora do seu CEP · tocar para ver")
     }
@@ -476,10 +480,12 @@ class MainActivity : Activity() {
         val mine = Region.ceps(this)
         sheet("Meus CEPs", if (mine.isEmpty()) "Escreva o começo do CEP que você faz. O que for de outro CEP é separado da rota, sem apagar." else "Paradas de outros CEPs são separadas da rota, sem apagar.",
             listOf(SheetItem("Adicionar CEP", "Ex.: 05791 (vale para todos que começam assim)", iconRes = R.drawable.ic_pin, tint = C.primary) { askCep() }) +
-            mine.map { c -> SheetItem(if (c.length > 5) c.take(5) + "-" + c.drop(5) else c, "Tocar para remover", iconRes = R.drawable.ic_check, tint = C.ok) { Region.remove(this, c); refresh(); ui.postDelayed({ cepSheet() }, 250) } } +
+            mine.map { c -> SheetItem((if (c.length > 5) c.take(5) + "-" + c.drop(5) else c) + " · eu faço", "Tocar para remover este CEP", iconRes = R.drawable.ic_delete, tint = C.danger) {
+                AlertDialog.Builder(this).setTitle("Remover o CEP $c?").setMessage("As paradas desse CEP podem sair da rota.").setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Remover") { _, _ -> Region.remove(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }.show() } } +
             (if (day.out.isEmpty()) emptyList() else listOf(SheetItem("Fora do meu CEP", "${Day.stops(day.out.size)} · ${Day.packs(day.outPackages)}", iconRes = R.drawable.ic_list, tint = C.orange) { outSheet() })) +
             stops.mapNotNull { it.cep?.let { c -> "%08d".format(c).take(5) } }.groupingBy { it }.eachCount().filterKeys { k -> mine.none { it.startsWith(k) || k.startsWith(it) } }.entries.sortedByDescending { it.value }.map { (c, n) ->
-                SheetItem("$c na lista de hoje", "${Day.stops(n)} · tocar para adicionar", iconRes = R.drawable.ic_list, tint = C.mute) { Region.add(this, c); refresh(); ui.postDelayed({ cepSheet() }, 250) } })
+                SheetItem("$c na lista de hoje", "${Day.stops(n)} · tocar para adicionar", iconRes = R.drawable.ic_list, tint = C.mute) { Region.add(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) } })
     }
     private fun askCep() {
         val e = android.widget.EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; hint = "05791" }
@@ -487,7 +493,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Adicionar CEP").setMessage("De 5 a 8 números. Pode adicionar mais de um.").setView(box)
             .setPositiveButton("Adicionar") { _, _ ->
                 val c = Region.clean(e.text.toString())
-                if (c == null) Toast.makeText(this, "CEP precisa ter de 5 a 8 números", Toast.LENGTH_LONG).show() else { Region.add(this, c); refresh(); ui.postDelayed({ cepSheet() }, 250) }
+                if (c == null) Toast.makeText(this, "CEP precisa ter de 5 a 8 números", Toast.LENGTH_LONG).show() else { Region.add(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }
             }.setNegativeButton("Cancelar", null).show()
     }
     private fun outSheet() = sheet("Fora do meu CEP", "Não vão para o Excel nem contam no ganho. Toque para trazer de volta.", day.out.map { st ->
@@ -503,11 +509,11 @@ class MainActivity : Activity() {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
             val num = label("${now[i]}", 20f, C.ink, true).apply { gravity = Gravity.CENTER }
             fun step(t: String, by: Int) = label(t, 22f, C.primary, true).apply {
-                gravity = Gravity.CENTER; background = touchable(rounded(C.soft, 99), Color.argb(40, 47, 75, 255)); contentDescription = if (by > 0) "Aumentar" else "Diminuir"
+                gravity = Gravity.CENTER; background = touchable(rounded(C.soft, 99), Color.argb(40, 47, 75, 255)); contentDescription = (if (by > 0) "Aumentar" else "Diminuir") + " pacotes de ${d.name}"
                 setOnClickListener { now[i] = (now[i] + by).coerceIn(1, 999); num.text = "${now[i]}" }
             }
             r.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(label(d.name, 14.5f, C.ink, true)); addView(label(listOf(n.comp, "lido: ${d.count.coerceAtLeast(1)}").filter { it.isNotBlank() }.joinToString(" · "), 12f, C.mute)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            r.addView(step("−", -1), LinearLayout.LayoutParams(dp(42), dp(42))); r.addView(num, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)); r.addView(step("+", 1), LinearLayout.LayoutParams(dp(42), dp(42)))
+            r.addView(step("−", -1), LinearLayout.LayoutParams(dp(48), dp(48))); r.addView(num, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)); r.addView(step("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
             box.addView(r)
         }
         AlertDialog.Builder(this).setTitle("Pacotes desta parada").setView(android.widget.ScrollView(this).apply { addView(box) })
@@ -1185,8 +1191,11 @@ class MainActivity : Activity() {
         val overlayOk = Settings.canDrawOverlays(this)
         val readerOk = ReaderService.isEnabled(this)
 
+        // a Xiaomi e outras marcas congelam o app em segundo plano, e a bolha não aparece ao voltar para o app de entregas
+        val batteryOk = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
         // passo a passo de ativação
-        if (!overlayOk || !readerOk) {
+        if (!overlayOk || !readerOk || !batteryOk) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; background = softCard(18, 6)
                 setPadding(dp(22), dp(20), dp(22), dp(14))
@@ -1196,7 +1205,8 @@ class MainActivity : Activity() {
                 openGuide()
             })
             card.addView(setupRow("2", "Leitura (acessibilidade)", "lê a lista e rola sozinho", readerOk) { openGuide() })
-            card.addView(link("Não sabe como? Ver o passo a passo animado") { openGuide() }.apply { setPadding(0, dp(6), 0, dp(8)) })
+            card.addView(setupRow("3", "Bateria sem restrição", "para a bolha não sumir em segundo plano", batteryOk) { askBattery() })
+            if (!overlayOk || !readerOk) card.addView(link("Não sabe como? Ver o passo a passo animado") { openGuide() }.apply { setPadding(0, dp(6), 0, dp(8)) })
             col.addView(card, full)
         }
 
@@ -1207,8 +1217,13 @@ class MainActivity : Activity() {
             if (ready) openDeliveryApp(askIfUnknown = true)
             else openGuide()
         }.apply { if (ready) lift(6); minimumHeight = dp(60) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (overlayOk && readerOk) 0 else 12) })
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (overlayOk && readerOk && batteryOk) 0 else 12) })
         actionHolder.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun askBattery() {
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
     }
 
     /** Uma linha do passo a passo: número, título, explicação e ✓ ou botão "Ativar". */
@@ -1571,6 +1586,7 @@ class MainActivity : Activity() {
         val onClick: () -> Unit
     )
 
+    private var quietSheet = false
     private fun sheet(title: String, subtitle: String?, items: List<SheetItem>, searchable: Boolean = false) {
         val dialog = android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -1638,6 +1654,9 @@ class MainActivity : Activity() {
             setGravity(Gravity.BOTTOM)
             setDimAmount(0.45f)
         }
+        // sobe de baixo; quando a mesma folha é refeita, só troca o conteúdo
+        if (!quietSheet) dialog.window?.setWindowAnimations(android.R.style.Animation_InputMethod)
+        quietSheet = false
         dialog.show()
     }
 
@@ -1684,6 +1703,7 @@ class MainActivity : Activity() {
             f.outputStream().use { Xlsx.write(it, rows) }
             val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
             Toast.makeText(this, if (saved) "${Day.stops(now.route.size)} · ${Day.packs(now.packages)}. Confira se o Circuit mostra o mesmo." else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             // direto no Circuit, se estiver ligado em Ajustes e ele aceitar; senão, o menu de sempre
