@@ -78,6 +78,21 @@ object Streets {
         }
     }
 
+    /** Só o CEP e as posições de cada trecho, na ordem dos números (para as zonas de CEP). Rode fora da tela. */
+    fun lines(ctx: Context, use: (Int, DoubleArray, DoubleArray) -> Unit) {
+        val letters = ('a'..'z') + '0'
+        for (a in letters) for (b in letters) runCatching {
+            source(ctx, "$a$b")?.let { s -> GZIPInputStream(s).bufferedReader().useLines { l -> l.forEach { x ->
+                val f = x.split('\t'); if (f.size > 5) for (t in f[5].split(';')) if (t.isNotEmpty()) {
+                    val p = t.substringAfter(':').split(' ')
+                    val lat = DoubleArray(p.size); val lon = DoubleArray(p.size)
+                    p.forEachIndexed { i, q -> val c1 = q.indexOf(','); val c2 = q.indexOf(',', c1 + 1); lat[i] = q.substring(c1 + 1, c2).toInt() / 1e5 - 24; lon[i] = q.substring(c2 + 1).toInt() / 1e5 - 47 }
+                    use(t.substringBefore(':').toInt(), lat, lon)
+                }
+            } } }
+        }
+    }
+
     /** Rua de nome quase igual que existe na lista ("Francisco Caminhão" -> "Francisco Caminhoa"); null se não houver uma só. */
     fun similar(ctx: Context, skey: String, city: String, number: Int?): Street? {
         val k = keyOf(skey); val c = cityCode(city) ?: return null

@@ -147,6 +147,7 @@ class GuideActivity : Activity() {
             Step.INTRO -> {
                 title.text = "Vamos ligar a leitura"
                 body.text = "Para copiar os endereços, o PackRota precisa \"enxergar\" a lista do seu app de entregas — como um leitor de tela.\n\n" +
+                    "No Circuit, só quando você toca em \"Preencher pacotes\", ele também lê a rota e põe a quantidade de cada parada.\n\n" +
                     "Fique tranquilo: nada sai do seu celular. O PackRota nem tem acesso à internet.\n\n" +
                     "São ${steps.size - 2} passos rápidos. Vamos junto?"
                 setAction("Começar") { go(1) }

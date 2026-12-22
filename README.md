@@ -13,6 +13,7 @@ O arquivo `packrota.apk` aparece em **Releases** do repositório.
 4. Toque na bolha: ela rola a lista sozinha e confere o total de pacotes. **↻** lê de novo.
 5. Na guia **Paradas**, confira os avisos e as perguntas de "Mesma parada?".
 6. **Gerar Excel para o Circuit** → escolha **Spoke** (ou importe o arquivo salvo em Downloads).
+7. Com a rota aberta no Circuit, toque na bolha **Preencher pacotes**: o PackRota põe a quantidade no contador de cada parada e lê de novo para conferir. **Parar** interrompe na hora.
 
 Pacotes são as entregas; paradas são os endereços (mesma rua e mesmo número).
 
@@ -30,6 +31,6 @@ Ruas, CEPs e posições: IBGE, Cadastro Nacional de Endereços para Fins Estatí
 ## Segurança
 - O app **não tem acesso à internet** (permissão bloqueada): nomes e endereços nunca saem do celular.
 - A lista de clientes é salva **criptografada** (AES-256, chave no Keystore do Android).
-- A leitura por acessibilidade só processa o app de entregas escolhido.
+- A leitura por acessibilidade só processa o app de entregas escolhido e, quando você toca em **Preencher pacotes**, a rota aberta no Circuit.
 - Nenhuma chave, senha ou dado de cliente fica neste repositório (`.gitignore` bloqueia planilhas, diagnósticos e chaves).
 - O APK só é gerado a partir do branch `main`.

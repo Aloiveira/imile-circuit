@@ -69,10 +69,54 @@ class RouteMapView(ctx: Context) : View(ctx) {
         line = route.mapNotNull { by[it] }; this.labels = labels; this.selected = selected; this.colors = colors
         areas = groups.map { (c, n, l) -> Triple(c, n, l.mapNotNull { by[it] }) }.filter { it.third.isNotEmpty() }
         owner = areas.flatMap { a -> a.third.map { it.stop to a.second } }.toMap()
-        if (dots.isNotEmpty()) cam.box(dots.minOf { it.x }, dots.minOf { it.y }, dots.maxOf { it.x }, dots.maxOf { it.y })
+        limits()
         marksScale = 0f
         if (!fitted && width > 0) begin()
         invalidate()
+    }
+
+    // ------------------------------------------------------------ zona de CEP
+    private class Area(val name: String, val path: Path, val x0: Float, val y0: Float, val x1: Float, val y1: Float, val topX: Float)
+    private var zones: List<Area> = emptyList()
+    fun zones(l: List<Zone>) {
+        zones = l.map { z ->
+            val p = Path().apply { fillType = Path.FillType.EVEN_ODD }; var x0 = 1e9f; var y0 = 1e9f; var x1 = -1e9f; var y1 = -1e9f; var top = 0f
+            for (r in z.rings) for (i in r.indices step 2) {
+                val x = mx(r[i + 1]); val y = my(r[i]); if (i == 0) p.moveTo(x, y) else p.lineTo(x, y); if (i == r.size - 2) p.close()
+                if (y < y0) { y0 = y; top = x }; x0 = minOf(x0, x); x1 = maxOf(x1, x); y1 = maxOf(y1, y)
+            }
+            Area("CEP " + if (z.cep.length > 5) z.cep.take(5) + "-" + z.cep.drop(5) else z.cep, p, x0, y0, x1, y1, top)
+        }
+        limits(); invalidate()
+    }
+    /** Até onde dá para andar no mapa: as paradas e a zona inteira. */
+    private fun limits() {
+        if (dots.isEmpty()) return
+        val xs = dots.map { it.x } + zones.flatMap { listOf(it.x0, it.x1) }; val ys = dots.map { it.y } + zones.flatMap { listOf(it.y0, it.y1) }
+        cam.box(xs.min(), ys.min(), xs.max(), ys.max())
+    }
+    /** Enquadra a zona junto com as paradas. */
+    fun fitZone() {
+        if (dots.isEmpty() || width == 0) return
+        val xs = dots.map { it.x } + zones.flatMap { listOf(it.x0, it.x1) }; val ys = dots.map { it.y } + zones.flatMap { listOf(it.y0, it.y1) }
+        go(cam.scaleFor(xs.min(), ys.min(), xs.max(), ys.max()), (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2)
+    }
+    private val zoneInk = ink(0x7A2FD0, 0xC3A2FF); private val zp = Path()
+    private fun drawZones(c: Canvas) {
+        if (zones.isEmpty()) return
+        gm.setScale(cam.scale, cam.scale); gm.postTranslate(cam.tx, cam.ty)
+        for (z in zones) {
+            z.path.transform(gm, zp); zp.fillType = Path.FillType.EVEN_ODD
+            pArea.style = Paint.Style.FILL; pArea.color = zoneInk; pArea.alpha = if (dark) 34 else 28; c.drawPath(zp, pArea)
+            pArea.style = Paint.Style.STROKE; pArea.color = zoneInk; pArea.strokeWidth = 2.5f * den; c.drawPath(zp, pArea)
+        }
+        for (z in zones) {
+            pText.textSize = 11.5f * den; val w = pText.measureText(z.name) + 16 * den
+            val x = sx(z.topX); val y = sy(z.y0)
+            if (x < -w || x > width + w || y < -20 * den || y > height + 20 * den) continue
+            box.set(x - w / 2, y - 11 * den, x + w / 2, y + 11 * den); pDot.color = ink(0x7A2FD0, 0x6D3FC0); c.drawRoundRect(box, 11 * den, 11 * den, pDot)
+            c.drawText(z.name, x, y - (pText.ascent() + pText.descent()) / 2, pText)
+        }
     }
 
     // ------------------------------------------------------------ movimento
@@ -277,6 +321,7 @@ class RouteMapView(ctx: Context) : View(ctx) {
         ground?.let { g ->
             val k = cam.scale / g.scale; gm.setScale(k, k); gm.postTranslate(cam.tx - g.tx * k, cam.ty - g.ty * k); c.drawBitmap(g.bmp, gm, bmpPaint)
         }
+        drawZones(c)
         areas.forEach { drawArea(c, it.first, it.second, it.third, false) }
         if (line.size > 1) drawRoute(c)
         regroup()

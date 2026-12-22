@@ -51,7 +51,7 @@ object Organizer {
 
     private val TYPES = AddressParser.TYPES
     private val TYPE_NAMES = TYPES.values.map { plain(it) }.toSet()
-    private val TITLES = mapOf(
+    internal val TITLES = mapOf(
         "dr" to "Doutor", "dra" to "Doutora", "prof" to "Professor", "profa" to "Professora", "cel" to "Coronel",
         "gen" to "General", "pe" to "Padre", "eng" to "Engenheiro", "maj" to "Major", "cap" to "Capitão", "sto" to "Santo",
         "sta" to "Santa", "pres" to "Presidente", "gov" to "Governador", "ten" to "Tenente", "sgt" to "Sargento",

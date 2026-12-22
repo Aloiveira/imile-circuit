@@ -18,6 +18,22 @@ class RotaTest {
         Streets.source = { _, n -> File("src/main/assets/ruas/$n.bin").takeIf { it.exists() }?.inputStream() }; Streets.reset()
         Memory.reload(); Organizer.invalidate(); Store.clear(ctx); ctx.all.clear(); Store.beginRead()
     }
+    @Test fun zonaDoCepCercaAsRuasDele() {
+        for (cep in listOf("05791", "05792", "06785", "05791070")) {
+            val t = System.nanoTime(); val z = Zone.of(ctx, listOf(cep)).single(); val ms = (System.nanoTime() - t) / 1_000_000
+            val home = ArrayList<DoubleArray>(); Streets.lines(ctx) { c, la, lo -> if ("%08d".format(c).startsWith(cep)) for (i in la.indices) home += doubleArrayOf(la[i], lo[i]) }
+            // muita rua tem um CEP de cada lado: só é erro a casa de outro CEP longe das ruas deste
+            fun far(a: Double, o: Double) = home.none { Math.hypot((it[0] - a) * 111_195, (it[1] - o) * 101_900) < 100 }
+            var mine = 0; var inside = 0; var other = 0; var wrong = 0
+            Streets.lines(ctx) { c, la, lo -> for (i in la.indices) { val on = z.contains(la[i], lo[i]); if ("%08d".format(c).startsWith(cep)) { mine++; if (on) inside++ } else if (on && far(la[i], lo[i])) wrong++ else other++ } }
+            println("zona $cep: $inside de $mine casas dentro, $wrong de outro CEP, ${z.rings.size} contornos, ${z.rings.sumOf { it.size / 2 }} pontos, $ms ms")
+            System.getenv("ZONA_DIR")?.let { d -> File(d, "zona_$cep.txt").writeText(z.rings.joinToString("\n") { it.joinToString(",") }) }
+            assertTrue("$cep: $inside de $mine", inside >= mine * 0.9)
+            if (cep.length == 5) assertTrue("$cep: $wrong de outro CEP", wrong <= mine * 0.03)
+        }
+        val two = Zone.of(ctx, listOf("05791", "05792")); assertEquals(listOf("05791", "05792"), two.map { it.cep })
+        assertTrue(Zone.of(ctx, emptyList()).isEmpty()); assertTrue(Zone.of(ctx, listOf("99999")).isEmpty())
+    }
     @After fun off() { Streets.source = { _, _ -> null }; Streets.reset() }
 
     @Test fun mesmaRuaEscritaDeTresJeitos() {

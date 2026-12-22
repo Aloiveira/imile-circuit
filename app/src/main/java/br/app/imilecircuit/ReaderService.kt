@@ -51,6 +51,8 @@ class ReaderService : AccessibilityService() {
         /** Chamado ao abrir o app de entregas pelo PackRota: procura a janela por alguns segundos e mostra a bolha. */
         /** Chamado ao tocar em "Abrir app de entregas": a bolha volta, mesmo que tenha sido fechada no X. */
         fun wakeUp() { instance?.let { s -> s.closed(false); s.main.post { s.wake(0) } } }
+        /** Botão "Preencher pacotes no Circuit": mostra a bolha dele. false = a leitura não está ligada agora. */
+        fun wakeFiller(): Boolean = instance?.let { it.filler.wake(); true } ?: false
         @Volatile var lastDump = ""
 
         fun isEnabled(ctx: Context): Boolean {
@@ -147,8 +149,14 @@ class ReaderService : AccessibilityService() {
         if (overlay == null && i < 16) main.postDelayed({ wake(i + 1) }, 250)
     }
 
+    /** "Preencher pacotes" no Circuit: tem bolha, linha e estado próprios; não mexe na leitura. */
+    private val filler by lazy { CircuitFiller(this) }
+    internal val reading get() = scanning
+    internal fun quickEvents(on: Boolean) { if (!scanning) fastEvents(on) }
+
     override fun onServiceConnected() {
         running = true; instance = this
+        filler.begin()
         deliveryPkg = prefsPkg()
         main.postDelayed(watchdog, 700)
         if (rootInActiveWindow?.packageName?.toString() == deliveryPkg && deliveryPkg != null && !isClosed()) showOverlay()
@@ -222,7 +230,7 @@ class ReaderService : AccessibilityService() {
     private val watchdog = object : Runnable {
         override fun run() {
             if (!running) return
-            if (!scanning) runCatching { checkVisibility() }.onFailure { android.util.Log.w("PackRota", "bolha: $it") }     // nunca para de vigiar, mesmo com erro
+            if (!scanning && !filler.busy) runCatching { checkVisibility() }.onFailure { android.util.Log.w("PackRota", "bolha: $it") }     // nunca para de vigiar, mesmo com erro
             main.postDelayed(this, 700)
         }
     }
@@ -231,6 +239,7 @@ class ReaderService : AccessibilityService() {
 
     override fun onDestroy() {
         running = false; if (instance === this) instance = null
+        filler.end()
         scanning = false; Store.endRead(this)
         main.removeCallbacksAndMessages(null)
         worker.removeCallbacksAndMessages(null)

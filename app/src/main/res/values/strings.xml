@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="reader_label">PackRota – leitura de entregas</string>
-    <string name="reader_desc">Lê os nomes, endereços e quantidade de pacotes da lista do seu app de entregas, para montar a planilha do Circuit. O PackRota só lê o app de entregas que você escolheu.</string>
+    <string name="reader_desc">Lê os nomes, endereços e quantidade de pacotes da lista do seu app de entregas, para montar a planilha do Circuit. No Circuit, só quando você toca em Preencher pacotes, ele também lê a rota aberta e preenche a quantidade de pacotes de cada parada. Fora isso, o PackRota só lê o app de entregas que você escolheu.</string>
 </resources>

@@ -129,8 +129,13 @@ class MapActivity : Activity() {
             if (view != null) map.restore(view)
             old?.let { p -> val by = r.associateBy { it.id }; val was = p.order.mapNotNull { by[it] }; val f = p.first; val l = p.last; if (was.size == r.size && was.toSet().size == r.size) before = Triple(was, f, l) }
             draw()
+            // numa linha própria: a rota já pode ser usada enquanto a zona é calculada
+            val mine = Region.ceps(this)
+            if (p.isNotEmpty() && mine.isNotEmpty()) Thread { val z = runCatching { Zone.of(applicationContext, mine) }.getOrDefault(emptyList()); ui { hasZone = z.isNotEmpty(); map.zones(z); if (kind == "principal") draw() } }.start()
         }
     }
+    private var hasZone = false
+    private fun openCeps() { startActivity(android.content.Intent(this, MainActivity::class.java).putExtra("ceps", true).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
 
     // ------------------------------------------------------------ desenho da tela
     private fun draw() {
@@ -173,6 +178,9 @@ class MapActivity : Activity() {
     private fun mainPanel(off: Int) {
         panel.addView(label("Toque numa parada para escolher a primeira, a última ou mudar de lugar.", 13f, C.mute).apply { setLineSpacing(0f, 1.15f) })
         if (off > 0) panel.addView(label("Ver ${Day.stops(off)} sem posição no mapa", 13f, C.orangeInk, true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44); setOnClickListener { listOff() } })
+        val mine = Region.ceps(this)
+        if (mine.isEmpty() || hasZone) panel.addView(label(if (mine.isEmpty()) "Marque os CEPs que você faz para ver a sua zona" else "Ver a minha zona de CEP inteira", 13f, C.primary, true).apply {
+            gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44); setOnClickListener { if (mine.isEmpty()) openCeps() else map.fitZone() } })
         before?.let { b -> row(button("Desfazer a última ordem", false) { cancelJob(); route = b.first; first = b.second; last = b.third; prevFirst = first; prevLast = last; before = null; keep(); draw() }) }
         row(button("Ordem automática", true) { confirmNumbers { reorder { Route.optimize(route, route.filter { it.id == first }.take(1), route.firstOrNull { it.id == last }) } } },
             button("Montar em grupos", false) { openGroups() })

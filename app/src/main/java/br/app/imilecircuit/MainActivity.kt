@@ -227,6 +227,9 @@ class MainActivity : Activity() {
     }
 
     private var visibleNow = false
+    /** Veio do mapa para marcar os CEPs. */
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("ceps", false)) { selectTab(1); ui.postDelayed({ if (!isFinishing) cepSheet() }, 350) } }
+
     override fun onResume() {
         super.onResume()
         if (Theme.isDark(this) != shownDark) { recreate(); return }
@@ -457,6 +460,8 @@ class MainActivity : Activity() {
         head.addView(checkLine)
         circuitLine = label("", 12.5f, C.primary, true).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(10), dp(8), dp(2)); setOnClickListener { toggleCircuit() } }
         head.addView(circuitLine); renderCircuitLine()
+        head.addView(tool("Preencher pacotes no Circuit", R.drawable.ic_box) { fillCircuit() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        head.addView(label("Depois de importar a planilha: o PackRota põe a quantidade em cada parada", 12f, C.mute).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(6), dp(8), 0) })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, dp(4)) }
         chipAll = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = false; render() } }
         chipReview = label("", 13f, C.ink, true).apply { setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onlyReview = true; render() } }
@@ -502,11 +507,16 @@ class MainActivity : Activity() {
             listOf(SheetItem("Adicionar CEP", "Ex.: 05791 (vale para todos que começam assim)", iconRes = R.drawable.ic_pin, tint = C.primary) { askCep() }) +
             mine.map { c -> SheetItem((if (c.length > 5) c.take(5) + "-" + c.drop(5) else c) + " · eu faço", "Tocar para remover este CEP", iconRes = R.drawable.ic_delete, tint = C.danger) {
                 AlertDialog.Builder(this).setTitle("Remover o CEP $c?").setMessage("As paradas desse CEP podem sair da rota.").setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Remover") { _, _ -> Region.remove(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }.show() } } +
+                    .setPositiveButton("Remover") { _, _ -> Region.remove(this, c); refresh(); Toast.makeText(this, "CEP $c removido", Toast.LENGTH_SHORT).show(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }.show() } } +
             (if (day.out.isEmpty()) emptyList() else listOf(SheetItem("Fora do meu CEP", "${Day.stops(day.out.size)} · ${Day.packs(day.outPackages)}", iconRes = R.drawable.ic_list, tint = C.orange) { outSheet() })) +
-            stops.mapNotNull { it.cep?.let { c -> "%08d".format(c).take(5) } }.groupingBy { it }.eachCount().filterKeys { k -> mine.none { it.startsWith(k) || k.startsWith(it) } }.entries.sortedByDescending { it.value }.map { (c, n) ->
-                SheetItem("$c na lista de hoje", "${Day.stops(n)} · tocar para adicionar", iconRes = R.drawable.ic_list, tint = C.mute) { Region.add(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) } })
+            suggestedCeps(mine).let { l -> if (l.isEmpty()) emptyList() else listOf(SheetItem("Escolher da lista de hoje", "${l.size} CEPs que você ainda não marcou", iconRes = R.drawable.ic_list, tint = C.mute) { suggestSheet() }) })
     }
+    /** CEPs das paradas de hoje que a pessoa não marcou: (começo do CEP, paradas). */
+    private fun suggestedCeps(mine: List<String>) = (day.route + day.out).mapNotNull { it.cep?.let { c -> "%08d".format(c).take(5) } }.groupingBy { it }.eachCount()
+        .filterKeys { k -> mine.none { it.startsWith(k) || k.startsWith(it) } }.entries.sortedByDescending { it.value }.map { it.key to it.value }
+    /** Tela separada: misturadas com os CEPs escolhidos, as sugestões pareciam CEPs que não saíam da lista. */
+    private fun suggestSheet() = sheet("CEPs da lista de hoje", "Estes não estão marcados. Toque só no CEP que você faz.", suggestedCeps(Region.ceps(this)).map { (c, n) ->
+        SheetItem("Adicionar $c", Day.stops(n), iconRes = R.drawable.ic_add, tint = C.primary) { Region.add(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) } })
     private fun askCep() {
         val e = android.widget.EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; hint = "05791" }
         val box = LinearLayout(this).apply { setPadding(dp(22), 0, dp(22), 0); addView(e, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
@@ -1275,7 +1285,7 @@ class MainActivity : Activity() {
     private fun explainDirect() {
         val restricted = Build.VERSION.SDK_INT >= 33
         val msg = buildString {
-            append("O PackRota vai ler o texto da lista do seu app de entregas, como um leitor de tela.\n\n")
+            append("O PackRota vai ler o texto da lista do seu app de entregas, como um leitor de tela. No Circuit, só quando você toca em Preencher pacotes, ele também lê a rota e põe a quantidade de cada parada.\n\n")
             if (restricted) {
                 append("1. Como o app não veio da Play Store, o Android bloqueia isso no começo. Abra: Configurações → Apps → PackRota → menu ⋮ (canto de cima) → \"Permitir configurações restritas\".\n\n")
                 append("2. Depois, em Acessibilidade → Apps instalados → \"PackRota – leitura de entregas\" → ativar.\n\n")
@@ -1700,7 +1710,23 @@ class MainActivity : Activity() {
     }
 
     // ---------------- Excel ----------------
-    private val CIRCUIT = "com.underwood.route_optimiser"
+    private val CIRCUIT = CircuitPlan.PKG
+    /** Abre o Circuit com a bolha "Preencher pacotes"; quem começa é a pessoa, tocando nela com a rota aberta. */
+    private fun fillCircuit() {
+        val open = packageManager.getLaunchIntentForPackage(CIRCUIT)
+        fun tell(title: String, msg: String) { AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("Entendi", null).show() }
+        when {
+            CircuitPlan.id(this) == null -> tell("Primeiro, a planilha", "Toque em Gerar Excel para o Circuit e importe lá. Depois volte aqui para preencher a quantidade de pacotes.")
+            open == null -> tell("Circuit não encontrado", "Instale o Circuit (Spoke) neste celular e importe a planilha.")
+            !ReaderService.isEnabled(this) -> { Toast.makeText(this, "Ligue a leitura para o PackRota preencher os pacotes", Toast.LENGTH_LONG).show(); openGuide() }
+            else -> {
+                CircuitPlan.dismiss(this, false)
+                if (!ReaderService.wakeFiller()) { tell("Leitura parada", "Desligue e ligue de novo a leitura do PackRota em Acessibilidade."); return }
+                startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Toast.makeText(this, "Abra a rota importada e toque em Preencher pacotes", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     private fun sendToCircuit() = prefs.getBoolean("enviar_circuit", true)
     private fun toggleCircuit() {
         val on = !sendToCircuit()
@@ -1733,6 +1759,7 @@ class MainActivity : Activity() {
             val f = File(dir, name)
             f.outputStream().use { Xlsx.write(it, rows) }
             val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
+            CircuitPlan.save(this, now.route)      // para preencher a quantidade de pacotes no Circuit depois de importar
             Toast.makeText(this, if (saved) "${Day.stops(now.route.size)} · ${Day.packs(now.packages)}. Para manter esta ordem no Circuit: ⋮ → Pular otimização." else "Não deu para salvar em Downloads. Envie a planilha agora.", Toast.LENGTH_LONG).show()
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
             val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
