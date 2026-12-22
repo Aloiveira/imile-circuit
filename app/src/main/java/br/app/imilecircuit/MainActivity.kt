@@ -2,7 +2,6 @@ package br.app.imilecircuit
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -506,8 +505,8 @@ class MainActivity : Activity() {
         sheet("Meus CEPs", if (mine.isEmpty()) "Escreva o começo do CEP que você faz. O que for de outro CEP é separado da rota, sem apagar." else "Paradas de outros CEPs são separadas da rota, sem apagar.",
             listOf(SheetItem("Adicionar CEP", "Ex.: 05791 (vale para todos que começam assim)", iconRes = R.drawable.ic_pin, tint = C.primary) { askCep() }) +
             mine.map { c -> SheetItem((if (c.length > 5) c.take(5) + "-" + c.drop(5) else c) + " · eu faço", "Tocar para remover este CEP", iconRes = R.drawable.ic_delete, tint = C.danger) {
-                AlertDialog.Builder(this).setTitle("Remover o CEP $c?").setMessage("As paradas desse CEP podem sair da rota.").setNegativeButton("Cancelar", null)
-                    .setPositiveButton("Remover") { _, _ -> Region.remove(this, c); refresh(); Toast.makeText(this, "CEP $c removido", Toast.LENGTH_SHORT).show(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }.show() } } +
+                Ask(this, Ask.Kind.DANGER, "Remover o CEP $c?", "As paradas desse CEP podem sair da rota.")
+                    .danger("Remover") { Region.remove(this, c); refresh(); Toast.makeText(this, "CEP $c removido", Toast.LENGTH_SHORT).show(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }.other("Cancelar").show() } } +
             (if (day.out.isEmpty()) emptyList() else listOf(SheetItem("Fora do meu CEP", "${Day.stops(day.out.size)} · ${Day.packs(day.outPackages)}", iconRes = R.drawable.ic_list, tint = C.orange) { outSheet() })) +
             suggestedCeps(mine).let { l -> if (l.isEmpty()) emptyList() else listOf(SheetItem("Escolher da lista de hoje", "${l.size} CEPs que você ainda não marcou", iconRes = R.drawable.ic_list, tint = C.mute) { suggestSheet() }) })
     }
@@ -519,12 +518,11 @@ class MainActivity : Activity() {
         SheetItem("Adicionar $c", Day.stops(n), iconRes = R.drawable.ic_add, tint = C.primary) { Region.add(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) } })
     private fun askCep() {
         val e = android.widget.EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_PHONE; hint = "05791" }
-        val box = LinearLayout(this).apply { setPadding(dp(22), 0, dp(22), 0); addView(e, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        AlertDialog.Builder(this).setTitle("Adicionar CEP").setMessage("De 5 a 8 números. Pode adicionar mais de um.").setView(box)
-            .setPositiveButton("Adicionar") { _, _ ->
+        Ask(this, Ask.Kind.INFO, "Adicionar CEP", "De 5 a 8 números. Pode adicionar mais de um.", R.drawable.ic_pin).field(e)
+            .main("Adicionar") {
                 val c = Region.clean(e.text.toString())
                 if (c == null) Toast.makeText(this, "CEP precisa ter de 5 a 8 números", Toast.LENGTH_LONG).show() else { Region.add(this, c); refresh(); ui.postDelayed({ quietSheet = true; cepSheet() }, 250) }
-            }.setNegativeButton("Cancelar", null).show()
+            }.other("Cancelar").show()
     }
     private fun outSheet() = sheet("Fora do meu CEP", "Não vão para o Excel nem contam no ganho. Toque para trazer de volta.", day.out.map { st ->
         SheetItem(st.title, listOf(st.cepText.ifBlank { st.ceps.map { "%08d".format(it).take(5) }.distinct().joinToString("/") }, st.district, Day.packs(st.packages), st.clients.joinToString(", ") { it.first.name }).filter { it.isNotBlank() }.joinToString(" · "),
@@ -533,23 +531,23 @@ class MainActivity : Activity() {
 
     /** Aumentar ou diminuir os pacotes, por cliente. A quantidade lida fica guardada para poder voltar. */
     private fun quantitySheet(st: Organizer.Stop) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(6), dp(20), 0) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val now = st.clients.map { it.first.qty }.toMutableList()
         st.clients.forEachIndexed { i, (d, n) ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
-            val num = label("${now[i]}", 20f, C.ink, true).apply { gravity = Gravity.CENTER }
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = rounded(C.bg, 18); setPadding(dp(14), dp(10), dp(8), dp(10)) }
+            val num = label("${now[i]}", 20f, C.ink, true).apply { gravity = Gravity.CENTER; maxLines = 1; minWidth = dp(46); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
             fun step(t: String, by: Int) = label(t, 22f, C.primary, true).apply {
-                gravity = Gravity.CENTER; background = touchable(rounded(C.soft, 99), Color.argb(40, 47, 75, 255)); contentDescription = (if (by > 0) "Aumentar" else "Diminuir") + " pacotes de ${d.name}"
+                gravity = Gravity.CENTER; background = touchable(rounded(C.soft, 99), ripple(C.primary)); contentDescription = (if (by > 0) "Aumentar" else "Diminuir") + " pacotes de ${d.name}"
                 setOnClickListener { now[i] = (now[i] + by).coerceIn(1, 999); num.text = "${now[i]}" }
             }
             r.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(label(d.name, 14.5f, C.ink, true)); addView(label(listOf(n.comp, "lido: ${d.count.coerceAtLeast(1)}").filter { it.isNotBlank() }.joinToString(" · "), 12f, C.mute)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            r.addView(step("−", -1), LinearLayout.LayoutParams(dp(48), dp(48))); r.addView(num, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)); r.addView(step("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
-            box.addView(r)
+            r.addView(step("−", -1), LinearLayout.LayoutParams(dp(48), dp(48))); r.addView(num, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)); r.addView(step("+", 1), LinearLayout.LayoutParams(dp(48), dp(48)))
+            box.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = dp(8) })
         }
-        AlertDialog.Builder(this).setTitle("Pacotes desta parada").setView(android.widget.ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Salvar") { _, _ -> st.clients.forEachIndexed { i, (d, _) -> if (now[i] != d.qty) Store.setManual(this, d, now[i]) }; refresh() }
-            .setNeutralButton("Voltar ao lido") { _, _ -> st.clients.forEach { (d, _) -> Store.setManual(this, d, 0) }; refresh() }
-            .setNegativeButton("Cancelar", null).show()
+        Ask(this, Ask.Kind.INFO, "Pacotes desta parada", iconRes = R.drawable.ic_box).body(box)
+            .main("Salvar") { st.clients.forEachIndexed { i, (d, _) -> if (now[i] != d.qty) Store.setManual(this, d, now[i]) }; refresh() }
+            .other("Voltar ao lido") { st.clients.forEach { (d, _) -> Store.setManual(this, d, 0) }; refresh() }
+            .other("Cancelar").show()
     }
 
     /** Lupa: procura em TODAS as paradas (rua, número, bairro, nome do cliente, complemento) e abre as opções. */
@@ -605,8 +603,8 @@ class MainActivity : Activity() {
             scanBody.addView(r)
         }
         if (done > 0) scanBody.addView(link("Zerar bipagem desta lista") {
-            AlertDialog.Builder(this).setTitle("Zerar bipagem?").setMessage("Os pacotes bipados voltam a zero. Os códigos aprendidos continuam.")
-                .setPositiveButton("Zerar") { _, _ -> ScanStore.resetRound(this); refresh() }.setNegativeButton("Cancelar", null).show()
+            Ask(this, Ask.Kind.DANGER, "Zerar bipagem?", "Os pacotes bipados voltam a zero. Os códigos aprendidos continuam.", R.drawable.ic_barcode)
+                .danger("Zerar") { ScanStore.resetRound(this); refresh() }.other("Cancelar").show()
         })
     }
 
@@ -949,8 +947,8 @@ class MainActivity : Activity() {
             SheetItem(d, "$n paradas · $p pacotes · tocar para juntar com outro", iconRes = R.drawable.ic_pin, tint = C.primary) { chooseSameDistrict(d, hoods.map { it.first }) }
         } + merges.map { (from, to) ->
             SheetItem("$from → $to", "Juntados por você · tocar para separar", iconRes = R.drawable.ic_list, tint = C.ok) {
-                AlertDialog.Builder(this).setTitle("Separar bairros?").setMessage("\"$from\" volta a contar como um bairro separado.")
-                    .setPositiveButton("Separar") { _, _ -> Organizer.unmergeDistrict(this, from); refresh() }.setNegativeButton("Cancelar", null).show()
+                Ask(this, Ask.Kind.WARN, "Separar bairros?", "\"$from\" volta a contar como um bairro separado.")
+                    .main("Separar") { Organizer.unmergeDistrict(this, from); refresh() }.other("Cancelar").show()
             }
         }
         sheet("Bairros de hoje", "${hoods.size} bairros · junte os que são o mesmo lugar", items, searchable = true)
@@ -980,9 +978,8 @@ class MainActivity : Activity() {
             },
             SheetItem("Restaurar de um arquivo", "Escolha packrota-memoria.json (Download/PackRota)", iconRes = R.drawable.ic_refresh, tint = C.primary) { pickRestore() },
             SheetItem("Apagar memória", "Esquece ruas, correções e junções", iconRes = R.drawable.ic_delete, tint = C.danger, titleColor = C.danger) {
-                AlertDialog.Builder(this).setTitle("Apagar memória da região?")
-                    .setMessage("O app esquece ruas aprendidas, correções e junções feitas à mão.")
-                    .setPositiveButton("Apagar") { _, _ -> Memory.clear(this); refresh() }.setNegativeButton("Cancelar", null).show()
+                Ask(this, Ask.Kind.DANGER, "Apagar memória da região?", "O app esquece ruas aprendidas, correções e junções feitas à mão.")
+                    .danger("Apagar") { Memory.clear(this); refresh() }.other("Cancelar").show()
             }
         ))
     }
@@ -1008,8 +1005,8 @@ class MainActivity : Activity() {
             val now = Memory.stats(this)
             val losing = if (now.streets + now.corrections + now.merges == 0) "" else
                 "\n\nO que está no app agora será trocado: ${now.streets} ruas, ${now.corrections} correções, ${now.merges} junções e os ganhos registrados."
-            AlertDialog.Builder(this).setTitle("Restaurar esta cópia?").setMessage("Cópia de $date.$losing")
-                .setNegativeButton("Cancelar", null).setPositiveButton("Restaurar") { _, _ -> restoreFrom(uri) }.show()
+            val ask = Ask(this, if (losing.isEmpty()) Ask.Kind.INFO else Ask.Kind.WARN, "Restaurar esta cópia?", "Cópia de $date.$losing", R.drawable.ic_refresh)
+            (if (losing.isEmpty()) ask.main("Restaurar") { restoreFrom(uri) } else ask.danger("Restaurar") { restoreFrom(uri) }).other("Cancelar").show()
         }
     }
     private fun restoreFrom(uri: android.net.Uri) {
@@ -1140,12 +1137,11 @@ class MainActivity : Activity() {
             cal.addView(d, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         } ?: cal.addView(label("Toque num dia para ver ganho, pacotes e paradas.", 12.5f, C.mute).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) })
         if (hist.length() > 0) cal.addView(link("Limpar histórico") {
-            AlertDialog.Builder(this).setTitle("Limpar histórico?")
-                .setMessage("Apaga os pacotes, paradas e ganhos dos dias anteriores. Os pacotes de hoje e o valor por pacote continuam.")
-                .setPositiveButton("Limpar") { _, _ -> 
+            Ask(this, Ask.Kind.DANGER, "Limpar histórico?", "Apaga os pacotes, paradas e ganhos dos dias anteriores. Os pacotes de hoje e o valor por pacote continuam.")
+                .danger("Limpar") {
                     val y = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_MONTH, -1) }.time
                     Gains.clearBefore(this, todayKey(), ymd.format(y)); selDay = null; refresh() }
-                .setNegativeButton("Cancelar", null).show()
+                .other("Cancelar").show()
         }.apply { setTextColor(C.danger) })
         historyBody.addView(cal)
     }
@@ -1294,13 +1290,12 @@ class MainActivity : Activity() {
             }
             append("O Android vai mostrar um aviso forte — é padrão para esse tipo de recurso.")
         }
-        val b = AlertDialog.Builder(this).setTitle("Ativar leitura").setMessage(msg)
-            .setPositiveButton("Abrir Acessibilidade") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            .setNegativeButton("Agora não", null)
-        if (restricted) b.setNeutralButton("Abrir info do app") { _, _ ->
+        val b = Ask(this, Ask.Kind.INFO, "Ativar leitura", msg)
+            .main("Abrir Acessibilidade") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        if (restricted) b.other("Abrir info do app") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
-        b.show()
+        b.other("Agora não").show()
     }
 
     /** Ajustes (engrenagem no topo): coisas que não precisam ficar na tela principal. */
@@ -1464,29 +1459,29 @@ class MainActivity : Activity() {
             SheetItem("Juntar com outra parada", "Mesmo prédio ou condomínio", iconRes = R.drawable.ic_list, tint = C.primary) { chooseMerge(st) },
             SheetItem("Separar", "Cada número vira uma parada", iconRes = R.drawable.ic_scan, tint = C.primary) { Organizer.separate(this, st); refresh() },
             SheetItem("Remover esta parada", "${st.clients.size} cliente(s), ${st.packages} pacote(s)", iconRes = R.drawable.ic_delete, tint = C.danger, titleColor = C.danger) {
-                AlertDialog.Builder(this).setTitle("Remover parada?").setMessage("${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
-                    .setPositiveButton("Remover") { _, _ -> Store.removeAll(this, st.clients.map { it.first }); Gains.forget(this, st.clients.map { it.first }); ScanStore.forget(this, st.clients.map { ScanStore.clientKey(it.first) }); refresh() }
-                    .setNegativeButton("Cancelar", null).show()
+                Ask(this, Ask.Kind.DANGER, "Remover parada?", "${st.title}\n${st.clients.size} cliente(s), ${st.packages} pacote(s)")
+                    .danger("Remover") { Store.removeAll(this, st.clients.map { it.first }); Gains.forget(this, st.clients.map { it.first }); ScanStore.forget(this, st.clients.map { ScanStore.clientKey(it.first) }); refresh() }
+                    .other("Cancelar").show()
             }
         ))
     }
 
     /** Corrige rua e número; o app lembra a correção nas próximas listas. */
     private fun correctStop(st: Organizer.Stop) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        val street = android.widget.EditText(this).apply { setText(st.street); hint = "Rua"; inputType = android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_CLASS_TEXT }
-        val number = android.widget.EditText(this).apply { setText(st.number); hint = "Número"; inputType = android.text.InputType.TYPE_CLASS_TEXT }
-        box.addView(label("Rua", 12f, C.mute)); box.addView(street)
-        box.addView(label("Número", 12f, C.mute).apply { setPadding(0, dp(10), 0, 0) }); box.addView(number)
-        box.addView(label("Os complementos (bloco, apto, casa) de cada cliente são mantidos.", 12f, C.mute).apply { setPadding(0, dp(10), 0, 0) })
-        AlertDialog.Builder(this).setTitle("Corrigir endereço").setView(box)
-            .setPositiveButton("Salvar") { _, _ ->
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val street = android.widget.EditText(this).apply { setText(st.street); hint = "Rua"; inputType = android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_CLASS_TEXT; id = View.generateViewId(); askStyle(); setSelection(length()) }
+        val number = android.widget.EditText(this).apply { setText(st.number); hint = "Número"; inputType = android.text.InputType.TYPE_CLASS_TEXT; id = View.generateViewId(); askStyle(); setSelection(length()) }
+        box.addView(label("Rua", 14f, C.mute, true).apply { labelFor = street.id; setPadding(dp(4), 0, 0, dp(6)) }); box.addView(street)
+        box.addView(label("Número", 14f, C.mute, true).apply { labelFor = number.id; setPadding(dp(4), dp(14), 0, dp(6)) }); box.addView(number)
+        box.addView(label("Os complementos (bloco, apto, casa) de cada cliente são mantidos.", 14f, C.mute).apply { setPadding(dp(4), dp(12), 0, 0); setLineSpacing(0f, 1.2f) })
+        Ask(this, Ask.Kind.INFO, "Corrigir endereço", iconRes = R.drawable.ic_pin).body(box, street)
+            .main("Salvar") {
                 if (street.text.isNotBlank()) {
                     Organizer.correct(this, st, street.text.toString(), number.text.toString())
                     refresh()
                     Toast.makeText(this, "Corrigido. O PackRota vai lembrar.", Toast.LENGTH_SHORT).show()
                 }
-            }.setNegativeButton("Cancelar", null).show()
+            }.other("Cancelar").show()
     }
 
     /** Lista as outras paradas (as da mesma rua primeiro) para juntar. */
@@ -1704,9 +1699,9 @@ class MainActivity : Activity() {
 
     private fun confirmClear() {
         if (items.isEmpty()) return
-        AlertDialog.Builder(this).setTitle("Limpar lista?").setMessage("Apagar os ${items.sumOf { it.qty }} pacotes lidos.")
-            .setPositiveButton("Apagar") { _, _ -> Store.clear(this); Route.clear(this); ScanStore.resetRound(this); refresh() }
-            .setNegativeButton("Cancelar", null).show()
+        Ask(this, Ask.Kind.DANGER, "Limpar lista?", "Apagar os ${items.sumOf { it.qty }} pacotes lidos.")
+            .danger("Apagar") { Store.clear(this); Route.clear(this); ScanStore.resetRound(this); refresh() }
+            .other("Cancelar").show()
     }
 
     // ---------------- Excel ----------------
@@ -1714,9 +1709,9 @@ class MainActivity : Activity() {
     /** Abre o Circuit com a bolha "Preencher pacotes"; quem começa é a pessoa, tocando nela com a rota aberta. */
     private fun fillCircuit() {
         val open = packageManager.getLaunchIntentForPackage(CIRCUIT)
-        fun tell(title: String, msg: String) { AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("Entendi", null).show() }
+        fun tell(title: String, msg: String, kind: Ask.Kind = Ask.Kind.WARN) { Ask(this, kind, title, msg).main("Entendi").show() }
         when {
-            CircuitPlan.id(this) == null -> tell("Primeiro, a planilha", "Toque em Gerar Excel para o Circuit e importe lá. Depois volte aqui para preencher a quantidade de pacotes.")
+            CircuitPlan.id(this) == null -> tell("Primeiro, a planilha", "Toque em Gerar Excel para o Circuit e importe lá. Depois volte aqui para preencher a quantidade de pacotes.", Ask.Kind.INFO)
             open == null -> tell("Circuit não encontrado", "Instale o Circuit (Spoke) neste celular e importe a planilha.")
             !ReaderService.isEnabled(this) -> { Toast.makeText(this, "Ligue a leitura para o PackRota preencher os pacotes", Toast.LENGTH_LONG).show(); openGuide() }
             else -> {
@@ -1744,7 +1739,7 @@ class MainActivity : Activity() {
         val mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         // confere de novo com a lista guardada: a da tela pode estar atrasada
         val now = Day.load(this)
-        if (now.problem != null) { AlertDialog.Builder(this).setTitle("Confira antes de enviar").setMessage(now.problem).setPositiveButton("Entendi", null).show(); refresh(); return }
+        if (now.problem != null) { Ask(this, Ask.Kind.WARN, "Confira antes de enviar", now.problem).main("Entendi").show(); refresh(); return }
         val rows = Xlsx.rows(now.route)
         try {
             val values = ContentValues().apply {

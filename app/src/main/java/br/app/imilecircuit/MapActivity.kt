@@ -1,7 +1,6 @@
 package br.app.imilecircuit
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -103,7 +102,7 @@ class MapActivity : Activity() {
         o.putString("escolhida", selected?.id); o.putBoolean("grupos", groups != null); o.putBoolean("desenhar", drawMode); o.putInt("ativo", active)
         if (day != null && map.width > 0) o.putFloatArray("vista", map.state())
     }
-    private fun credits() = AlertDialog.Builder(this).setTitle("De onde vem o mapa").setMessage("Ruas, rios e parques: © colaboradores do OpenStreetMap (openstreetmap.org/copyright), licença ODbL.\n\nPosição dos endereços: IBGE, CNEFE 2022.\n\nTudo fica guardado no app. Nada é enviado pela internet.").setPositiveButton("Entendi", null).show()
+    private fun credits() = Ask(this, Ask.Kind.INFO, "De onde vem o mapa", "Ruas, rios e parques: © colaboradores do OpenStreetMap (openstreetmap.org/copyright), licença ODbL.\n\nPosição dos endereços: IBGE, CNEFE 2022.\n\nTudo fica guardado no app. Nada é enviado pela internet.").main("Entendi").show()
 
     // um cálculo só vale se nada mudou desde que ele começou
     private var job = 0; private var busy = false
@@ -257,9 +256,9 @@ class MapActivity : Activity() {
         }
         if (others.isEmpty()) { join(free); return }
         val name = if (target >= 0) "grupo ${target + 1}" else "grupo novo"
-        AlertDialog.Builder(this).setTitle(if (others.size == 1) "1 parada já está em outro grupo" else "${others.size} paradas já estão em outro grupo")
-            .setPositiveButton("Mover para o $name") { _, _ -> join(free + others) }
-            .setNegativeButton(if (free.isEmpty()) "Cancelar" else "Só as outras ${free.size}") { _, _ -> join(free) }.show()
+        Ask(this, Ask.Kind.WARN, if (others.size == 1) "1 parada já está em outro grupo" else "${others.size} paradas já estão em outro grupo")
+            .main("Mover para o $name") { join(free + others) }
+            .other(if (free.isEmpty()) "Cancelar" else "Só as outras ${free.size}") { join(free) }.show()
     }
 
     /** Tocar nas paradas uma a uma: 1ª, 2ª, 3ª… do grupo. Tocar numa já numerada tira ela do grupo. */
@@ -277,23 +276,23 @@ class MapActivity : Activity() {
 
     private fun groupMenu(i: Int) {
         val g = groups ?: return
-        val o = ArrayList<Pair<String, () -> Unit>>()
+        val o = ArrayList<Ask.Option>()
         fun swap(j: Int) { val l = g.toMutableList(); val x = l[i]; l[i] = l[j]; l[j] = x; set(l, j) }
-        if (i > 0) o += "Fazer antes (vira o grupo $i)" to { swap(i - 1) }
-        if (i < g.size - 1) o += "Fazer depois (vira o grupo ${i + 2})" to { swap(i + 1) }
-        if (g[i].pins > 0) o += "Apagar os números 1, 2, 3 deste grupo" to { set(g.mapIndexed { k, q -> if (k == i) Groups.Group(q.stops) else q }, i) }
-        o += "Apagar este grupo" to { set(g.filterIndexed { k, _ -> k != i }, -1) }
-        o += "Apagar todos os grupos" to { set(emptyList(), -1) }
-        AlertDialog.Builder(this).setTitle("Grupo ${i + 1} · ${Day.stops(g[i].stops.size)}").setItems(o.map { it.first }.toTypedArray()) { _, k -> o[k].second() }.setNegativeButton("Fechar", null).show()
+        if (i > 0) o += Ask.Option("Fazer antes (vira o grupo $i)") { swap(i - 1) }
+        if (i < g.size - 1) o += Ask.Option("Fazer depois (vira o grupo ${i + 2})") { swap(i + 1) }
+        if (g[i].pins > 0) o += Ask.Option("Apagar os números 1, 2, 3 deste grupo") { set(g.mapIndexed { k, q -> if (k == i) Groups.Group(q.stops) else q }, i) }
+        o += Ask.Option("Apagar este grupo", danger = true) { set(g.filterIndexed { k, _ -> k != i }, -1) }
+        o += Ask.Option("Apagar todos os grupos", danger = true) { set(emptyList(), -1) }
+        Ask(this, Ask.Kind.INFO, "Grupo ${i + 1} · ${Day.stops(g[i].stops.size)}", iconRes = R.drawable.ic_list).options(o).other("Fechar").show()
     }
 
     /** Paradas sem grupo, inclusive as que não aparecem no mapa: tocar põe no grupo escolhido. */
     private fun listLeft() {
         val g = groups ?: return; val l = route.filter { s -> g.none { s in it.stops } }
         val to = if (active >= 0) active else -1
-        AlertDialog.Builder(this).setTitle(if (to >= 0) "Tocar põe no grupo ${to + 1}" else "Sem grupo (escolha um grupo na barra para pôr)")
-            .setItems(l.map { it.title + if (it.pos == null) " · sem posição no mapa" else "" }.toTypedArray()) { _, k -> if (to >= 0) set(g.mapIndexed { i, q -> if (i == to) q.plus(listOf(l[k])) else q }, to) }
-            .setNegativeButton("Fechar", null).show()
+        Ask(this, Ask.Kind.INFO, if (to >= 0) "Tocar põe no grupo ${to + 1}" else "Sem grupo (escolha um grupo na barra para pôr)", iconRes = R.drawable.ic_pin)
+            .options(l.map { s -> Ask.Option(s.title + if (s.pos == null) " · sem posição no mapa" else "") { if (to >= 0) set(g.mapIndexed { i, q -> if (i == to) q.plus(listOf(s)) else q }, to) } })
+            .other("Fechar").show()
     }
 
     private fun finishGroups() {
@@ -306,9 +305,9 @@ class MapActivity : Activity() {
             reorder { Groups.order(all, g, a, z, fit) }
         }
         if (left == 0) { calc(true); return }
-        AlertDialog.Builder(this).setTitle(if (left == 1) "1 parada ficou sem grupo" else "$left paradas ficaram sem grupo")
-            .setMessage("Encaixar: elas entram entre os grupos, onde o desvio é menor.\nNo fim: você faz todas depois dos grupos.")
-            .setPositiveButton("Encaixar") { _, _ -> calc(true) }.setNegativeButton("No fim") { _, _ -> calc(false) }.setNeutralButton("Voltar", null).show()
+        Ask(this, Ask.Kind.WARN, if (left == 1) "1 parada ficou sem grupo" else "$left paradas ficaram sem grupo",
+            "Encaixar: elas entram entre os grupos, onde o desvio é menor.\nNo fim: você faz todas depois dos grupos.")
+            .main("Encaixar") { calc(true) }.other("No fim") { calc(false) }.other("Voltar").show()
     }
 
     // ------------------------------------------------------------ ações
@@ -317,7 +316,7 @@ class MapActivity : Activity() {
         selected = if (selected === s) null else s; draw()
     }
     private fun crowd(l: List<Organizer.Stop>) {
-        AlertDialog.Builder(this).setTitle("${l.size} paradas neste ponto").setItems(l.map { "${route.indexOf(it) + 1} · ${it.title}" }.toTypedArray()) { _, k -> tapped(l[k]) }.setNegativeButton("Fechar", null).show()
+        Ask(this, Ask.Kind.INFO, "${l.size} paradas neste ponto", iconRes = R.drawable.ic_pin).options(l.map { s -> Ask.Option("${route.indexOf(s) + 1} · ${s.title}") { tapped(s) } }).other("Fechar").show()
     }
 
     private var prevFirst: String? = null; private var prevLast: String? = null
@@ -328,8 +327,8 @@ class MapActivity : Activity() {
 
     private fun confirmNumbers(then: () -> Unit) {
         if (ScanStore.totalScanned(this) == 0 || renumberOk) { then(); return }
-        AlertDialog.Builder(this).setTitle("Mudar os números das paradas?").setMessage("Você já bipou pacotes desta lista. Se escreveu o número da parada neles, a ordem nova muda esses números.")
-            .setPositiveButton("Mudar") { _, _ -> renumberOk = true; then() }.setNegativeButton("Cancelar", null).show()
+        Ask(this, Ask.Kind.WARN, "Mudar os números das paradas?", "Você já bipou pacotes desta lista. Se escreveu o número da parada neles, a ordem nova muda esses números.")
+            .main("Mudar") { renumberOk = true; then() }.other("Cancelar").show()
     }
     private var renumberOk = false
     private var before: Triple<List<Organizer.Stop>, String?, String?>? = null      // para desfazer
@@ -348,22 +347,22 @@ class MapActivity : Activity() {
     }
 
     private fun askPosition(s: Organizer.Stop) {
-        val e = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText("${route.indexOf(s) + 1}"); selectAll() }
-        AlertDialog.Builder(this).setTitle("Posição na rota").setMessage("De 1 a ${route.size}. As outras paradas se ajustam.").setView(LinearLayout(this).apply { setPadding(dp(22), 0, dp(22), 0); addView(e, LinearLayout.LayoutParams(-1, -2)) })
-            .setPositiveButton("Mudar") { _, _ ->
-                val n = e.text.toString().toIntOrNull()?.coerceIn(1, route.size) ?: return@setPositiveButton
+        val e = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; hint = "Posição"; setText("${route.indexOf(s) + 1}"); selectAll() }
+        Ask(this, Ask.Kind.INFO, "Posição na rota", "De 1 a ${route.size}. As outras paradas se ajustam.", R.drawable.ic_list).field(e)
+            .main("Mudar") {
+                val n = e.text.toString().toIntOrNull()?.coerceIn(1, route.size) ?: return@main
                 confirmNumbers {
                     cancelJob(); before = Triple(route, first, last)
                     val l = route.toMutableList(); l.remove(s); l.add(n - 1, s); route = l
                     if (l.first().id != first) first = null; if (l.last().id != last) last = null
                     prevFirst = first; prevLast = last; keep(); draw()
                 }
-            }.setNegativeButton("Cancelar", null).show()
+            }.other("Cancelar").show()
     }
 
     private fun listOff() {
         val off = route.filter { it.pos == null }
-        AlertDialog.Builder(this).setTitle("Sem posição no mapa").setMessage(off.joinToString("\n") { "${route.indexOf(it) + 1} · ${it.title}" } + "\n\nElas continuam na rota e no Excel. Corrija o endereço na guia Paradas, se precisar.").setPositiveButton("Entendi", null).show()
+        Ask(this, Ask.Kind.WARN, "Sem posição no mapa", off.joinToString("\n") { "${route.indexOf(it) + 1} · ${it.title}" } + "\n\nElas continuam na rota e no Excel. Corrija o endereço na guia Paradas, se precisar.").main("Entendi").show()
     }
 
     private fun navigate(s: Organizer.Stop) {

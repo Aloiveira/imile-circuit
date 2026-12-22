@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- entrada e saída da janela Ask: animação de janela segue a escala do sistema (desligada = sem animação) -->
+    <style name="AskMotion">
+        <item name="android:windowEnterAnimation">@anim/ask_in</item>
+        <item name="android:windowExitAnimation">@anim/ask_out</item>
+    </style>
+</resources>
