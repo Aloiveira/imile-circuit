@@ -8,7 +8,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -69,11 +68,11 @@ class GuideActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = gradient(C.top, C.top2, orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
-            setPadding(dp(18), dp(14), dp(10), dp(14))
+            background = android.graphics.drawable.ColorDrawable(C.top)
+            setPadding(dp(18), dp(8), dp(10), dp(8))
         }
         top.addView(label("Ativar a leitura", 18f, Color.WHITE, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(label("Fechar", 14f, Color.WHITE, true).apply { setPadding(dp(12), dp(6), dp(12), dp(6)); setOnClickListener { finish() } })
+        top.addView(label("Fechar", 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER; minHeight = dp(48); setPadding(dp(12), dp(6), dp(12), dp(6)); setOnClickListener { finish() } })
         root.addView(top)
 
         dots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(6)) }
@@ -83,20 +82,20 @@ class GuideActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(20)) }
         phone = PhoneView(this)
         col.addView(phone, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(400)))
-        title = label("", 21f, C.ink, true).apply { setPadding(0, dp(18), 0, dp(6)) }
-        body = label("", 15f, C.mute).apply { setLineSpacing(0f, 1.25f) }
+        title = label("", 22f, C.ink, strong = true).apply { setPadding(0, dp(18), 0, dp(6)) }
+        body = label("", 16f, C.mute).apply { setLineSpacing(0f, 1.25f) }
         col.addView(title); col.addView(body)
         scroll.addView(col)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(18)) }
         action = label("", 16f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(15), 0, dp(15))
-            background = gradient(C.fill, C.fill2, radiusDp = 16, orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT)
+            gravity = Gravity.CENTER; minHeight = dp(54); setPadding(0, dp(15), 0, dp(15))
+            background = touchable(rounded(C.fill, 16))
         }
         bottom.addView(action)
-        help = label("A opção não apareceu", 14f, C.primary, true).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0); visibility = View.GONE
+        help = label("A opção não apareceu", 16f, C.primary, true).apply {
+            gravity = Gravity.CENTER; minHeight = dp(48); visibility = View.GONE
             setOnClickListener {
                 android.widget.Toast.makeText(this@GuideActivity, "Toque no PackRota, dê OK no aviso \"Configuração restrita\" e volte aqui", android.widget.Toast.LENGTH_LONG).show()
                 openAccessibility()
@@ -104,8 +103,8 @@ class GuideActivity : Activity() {
         }
         bottom.addView(help)
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
-        back = label("‹ Voltar", 15f, C.mute, true).apply { setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { go(pos - 1) } }
-        next = label("Já fiz, próximo ›", 15f, C.primary, true).apply { gravity = Gravity.END; setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { go(pos + 1) } }
+        back = label("‹ Voltar", 16f, C.mute, true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = dp(48); setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { go(pos - 1) } }
+        next = label("Já fiz, próximo ›", 16f, C.primary, true).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL; minHeight = dp(48); setPadding(dp(8), dp(10), dp(8), dp(10)); setOnClickListener { go(pos + 1) } }
         nav.addView(back)
         nav.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         nav.addView(next)
@@ -135,7 +134,7 @@ class GuideActivity : Activity() {
         val s = steps[i]
         dots.removeAllViews()
         steps.indices.forEach { k ->
-            dots.addView(View(this).apply { background = rounded(if (k == i) C.fill else if (k < i) Color.parseColor("#8E9EFF") else C.line, 99) },
+            dots.addView(View(this).apply { background = rounded(if (k == i) C.fill else if (k < i) Color.parseColor("#7FB9C0") else C.line, 99) },
                 LinearLayout.LayoutParams(if (k == i) dp(22) else dp(8), dp(8)).apply { marginStart = dp(3); marginEnd = dp(3) })
         }
         back.visibility = if (i == 0 || s == Step.DONE) View.INVISIBLE else View.VISIBLE
@@ -226,7 +225,7 @@ class GuideActivity : Activity() {
 
         private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.LEFT) {
             p.style = Paint.Style.FILL; p.color = color; p.textSize = dp(size) * fs; p.textAlign = align
-            p.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            p.typeface = F.of(context, if (bold) 700 else 400)
             c.drawText(s, x, y, p)
         }
         private fun rr(c: Canvas, r: RectF, rad: Float, color: Int) { p.style = Paint.Style.FILL; p.color = color; c.drawRoundRect(r, dp(rad), dp(rad), p) }
@@ -261,14 +260,14 @@ class GuideActivity : Activity() {
             fun row(i: Int, s: String, sub: String? = null, hl: Float = 0f): RectF {
                 val top = scr.top + dp(52f) + i * rowH
                 val r = RectF(scr.left + dp(6f), top, scr.right - dp(6f), top + rowH - dp(4f))
-                if (hl > 0f) rr(c, r, 10f, Color.argb((70 * hl).toInt(), 47, 75, 255))
+                if (hl > 0f) rr(c, r, 10f, Color.argb((70 * hl).toInt(), 0, 104, 117))
                 text(c, s, x0, top + dp(if (sub == null) 25f else 19f), 12.5f, Color.parseColor("#2B2F3A"), sub == null && i < 0)
                 if (sub != null) text(c, sub, x0, top + dp(33f), 10f, Color.parseColor("#7A8094"))
                 return r
             }
             fun toggle(cx: Float, cy: Float, on: Float) {
                 val r = RectF(cx - dp(16f), cy - dp(9f), cx + dp(16f), cy + dp(9f))
-                val col = blend(Color.parseColor("#C8CCD8"), Color.parseColor("#2F4BFF"), on)
+                val col = blend(Color.parseColor("#C8CCD8"), Color.parseColor("#006875"), on)
                 rr(c, r, 99f, col)
                 p.color = Color.WHITE; c.drawCircle(cx - dp(8f) + dp(16f) * on, cy, dp(7f), p)
             }
@@ -280,7 +279,7 @@ class GuideActivity : Activity() {
                 text(c, titleS, r.left + dp(14f), r.top + dp(26f), 13f, Color.parseColor("#2B2F3A"), true)
                 text(c, msg, r.left + dp(14f), r.top + dp(48f), 10.5f, Color.parseColor("#7A8094"))
                 val b = RectF(r.right - dp(76f), r.bottom - dp(38f), r.right - dp(12f), r.bottom - dp(12f))
-                rr(c, b, 99f, Color.parseColor("#2F4BFF"))
+                rr(c, b, 99f, Color.parseColor("#006875"))
                 text(c, btn, b.centerX(), b.centerY() + dp(4f), 11.5f, Color.WHITE, true, Paint.Align.CENTER)
                 return b
             }
@@ -295,14 +294,14 @@ class GuideActivity : Activity() {
                         if (read > 0f) text(c, "✓", r.right - dp(14f), r.centerY() + dp(5f), 14f, blend(Color.WHITE, Color.parseColor("#16A34A"), read), true, Paint.Align.CENTER)
                     }
                     val cx = scr.right - dp(30f); val cy = scr.bottom - dp(40f)
-                    p.color = Color.parseColor("#3557FF"); c.drawCircle(cx, cy, dp(20f), p)
+                    p.color = Color.parseColor("#006875"); c.drawCircle(cx, cy, dp(20f), p)
                     val n = (seg(0.1f, 0.85f) * 5).toInt()
                     text(c, "$n", cx, cy + dp(5f), 14f, Color.WHITE, true, Paint.Align.CENTER)
                 }
                 1 -> { // LIST
                     header("Acessibilidade")
                     row(0, "Atalhos de acessibilidade")
-                    text(c, section.uppercase(), x0, scr.top + dp(52f) + rowH + dp(22f), 9.5f, Color.parseColor("#2F4BFF"), true)
+                    text(c, section.uppercase(), x0, scr.top + dp(52f) + rowH + dp(22f), 9.5f, Color.parseColor("#006875"), true)
                     a = row(2, "PackRota – leitura de entregas", "Desativado", if (t in 0.3f..0.5f) 1f else 0f)
                     row(3, "TalkBack", "Desativado")
                     if (warn) dialog("Configuração restrita", "Liberada no próximo passo.", "OK", seg(0.45f, 0.52f)).let { if (it.width() > 0) b = it }
@@ -320,7 +319,7 @@ class GuideActivity : Activity() {
                         c.drawRoundRect(r, dp(12f), dp(12f), p)
                         text(c, "Desinstalar", r.left + dp(12f), r.top + dp(28f), 11.5f, Color.parseColor("#2B2F3A"))
                         b = RectF(r.left + dp(4f), r.top + dp(42f), r.right - dp(4f), r.bottom - dp(6f))
-                        if (t in 0.7f..0.95f) rr(c, b, 8f, Color.argb(60, 47, 75, 255))
+                        if (t in 0.7f..0.95f) rr(c, b, 8f, Color.argb(60, 0, 104, 117))
                         text(c, "Permitir configurações", r.left + dp(12f), r.top + dp(58f), 11.5f, Color.parseColor("#2B2F3A"), true)
                         text(c, "restritas", r.left + dp(12f), r.top + dp(73f), 11.5f, Color.parseColor("#2B2F3A"), true)
                     }
@@ -365,7 +364,7 @@ class GuideActivity : Activity() {
                 }
                 val tap1 = seg(0.3f, 0.4f); val tap2 = if (b.width() > 0f) seg(0.72f, 0.82f) else 0f
                 listOf(tap1 to ta, tap2 to tb).forEach { (k, pt) ->
-                    if (k in 0.01f..0.99f) { p.style = Paint.Style.STROKE; p.strokeWidth = dp(3f); p.color = Color.argb((200 * (1 - k)).toInt(), 47, 75, 255); c.drawCircle(pt[0], pt[1], dp(10f + 22f * k), p) }
+                    if (k in 0.01f..0.99f) { p.style = Paint.Style.STROKE; p.strokeWidth = dp(3f); p.color = Color.argb((200 * (1 - k)).toInt(), 0, 104, 117); c.drawCircle(pt[0], pt[1], dp(10f + 22f * k), p) }
                 }
                 val press = maxOf(if (tap1 in 0.01f..0.99f) 1f else 0f, if (tap2 in 0.01f..0.99f) 1f else 0f)
                 val rad = dp(12f) * (1f - 0.15f * press)

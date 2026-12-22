@@ -17,38 +17,73 @@ import android.widget.TextView
 object C {
     @Volatile var dark = false
     private fun c(light: Long, night: Long) = (0xFF000000 or (if (dark) night else light)).toInt()
-    val bg get() = c(0xF5F6FA, 0x0F1322)
-    val card get() = c(0xFFFFFF, 0x1A2033)
-    val cardHi get() = c(0xFFFFFF, 0x232B42)
-    val ink get() = c(0x101530, 0xF1F3FC)
-    val mute get() = c(0x5C6282, 0xA9B1CC)
-    val hint get() = c(0x6B7190, 0x9AA3C0)
-    val line get() = c(0xE4E7F2, 0x323B57)
-    val primary get() = c(0x2F4BFF, 0xA5B4FF)
-    val deep get() = c(0x0D1752, 0xD5DCFF)
-    val soft get() = c(0xEAEEFF, 0x28345F)
-    val orange get() = c(0xB5400A, 0xFFB27A)
-    val orangeSoft get() = c(0xFFF1E6, 0x3A2618)
-    val orangeLine get() = c(0xFFD9B8, 0x6B4526)
+    val bg get() = c(0xF3F6F6, 0x0C1517)
+    val card get() = c(0xFFFFFF, 0x152225)
+    val cardHi get() = c(0xFFFFFF, 0x1D2D31)
+    val ink get() = c(0x0B1F24, 0xF0F7F7)
+    val mute get() = c(0x40545A, 0xB3C5C8)
+    val hint get() = c(0x586B70, 0x9DB1B5)
+    val line get() = c(0xD3DEE0, 0x35494E)
+    /** Contorno de botão, etiqueta e campo (3:1 no fundo); [line] é só divisória. */
+    val outline get() = c(0x768A8F, 0x789197)
+    val primary get() = c(0x00606D, 0x6FD8E3)
+    val deep get() = c(0x003C46, 0xC8F1F5)
+    val soft get() = c(0xD9EFF1, 0x17424A)
+    val orange get() = c(0x934000, 0xFFB86B)
+    val orangeSoft get() = c(0xFFF0DC, 0x3A2A14)
+    val orangeLine get() = c(0xF2C48C, 0x6E4E22)
     val orangeInk get() = orange
-    val danger get() = c(0xC62F35, 0xFF9A9D)
-    val dangerSoft get() = c(0xFDECEC, 0x42232A)
-    val ok get() = c(0x0B7A4B, 0x5FD3A0)
-    val okSoft get() = c(0xE8F7EF, 0x17372B)
-    val warn get() = c(0xA84300, 0xFFC078)
-    val warnSoft get() = c(0xFFF4E5, 0x3B2C16)
-    // iguais nos dois modos: levam texto branco em cima
-    val fill = Color.parseColor("#2F4BFF")
-    val fill2 = Color.parseColor("#5B3BFF")
-    val orangeFill = Color.parseColor("#C24A00")
-    val orangeDeep = Color.parseColor("#B23A06")
-    val okFill = Color.parseColor("#178055")
-    val dangerFill = Color.parseColor("#C9353B")
-    val warnFill = Color.parseColor("#B45309")
-    val offFill = Color.parseColor("#5F6785")
-    val head = Color.parseColor("#0D1752")
-    val top = Color.parseColor("#3557FF")
-    val top2 = Color.parseColor("#1B2A9E")
+    val danger get() = c(0xB3202A, 0xFFA3A3)
+    val dangerSoft get() = c(0xFCE8E8, 0x462426)
+    val ok get() = c(0x2B6B12, 0x9BDB7A)
+    val okSoft get() = c(0xE6F3DC, 0x21381A)
+    val warn get() = c(0x934000, 0xFFB86B)
+    val warnSoft get() = c(0xFFF0DC, 0x3A2A14)
+    // levam texto branco em cima; um pouco mais claras no escuro, para o botão aparecer no fundo
+    val fill get() = c(0x006875, 0x007F8D)
+    val fill2 get() = c(0x006875, 0x007F8D)
+    val orangeFill get() = c(0xB04A00, 0xBF5200)
+    val orangeDeep get() = c(0xB04A00, 0xBF5200)
+    val okFill get() = c(0x2F7A17, 0x38851F)
+    val dangerFill get() = c(0xC22B35, 0xD03A43)
+    val warnFill get() = c(0xA85200, 0xBF5200)
+    val offFill get() = c(0x56666B, 0x64767B)
+    // topo das telas: igual nos dois modos
+    val head = Color.parseColor("#003C46")
+    val top = Color.parseColor("#004F5B")
+    val top2 = Color.parseColor("#004F5B")
+    val topSub = Color.parseColor("#D5E8EA")
+    val topOk = Color.parseColor("#A6E57F")
+}
+
+/** Letra do app (Figtree, um arquivo com todos os pesos). Se não abrir, usa a do celular. */
+object F {
+    private val made = java.util.concurrent.ConcurrentHashMap<Int, Typeface>()
+    fun of(ctx: Context, weight: Int): Typeface = made.getOrPut(weight) {
+        runCatching {
+            val font = android.graphics.fonts.Font.Builder(ctx.applicationContext.resources, R.font.figtree)
+                .setWeight(weight).setFontVariationSettings("'wght' $weight").build()
+            Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(font).build())
+                .setStyle(android.graphics.fonts.FontStyle(weight, android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT))
+                .setSystemFallback("sans-serif").build()
+        }.getOrElse { Typeface.create(Typeface.SANS_SERIF, weight, false) }
+    }
+}
+
+/** Texto de uma linha que diminui um pouco quando não cabe (letra grande do celular), em vez de cortar. */
+@android.annotation.SuppressLint("AppCompatCustomView")
+class FitText(ctx: Context) : TextView(ctx) {
+    private var full = 0f
+    override fun onMeasure(w: Int, h: Int) {
+        if (full == 0f) full = textSize
+        val room = MeasureSpec.getSize(w) - compoundPaddingLeft - compoundPaddingRight
+        if (MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED && room > 0) {
+            val want = android.text.TextPaint(paint).apply { textSize = full }.measureText(text.toString()) + 1f
+            val size = if (want <= room) full else maxOf(full * room / want, full * 0.65f)
+            if (kotlin.math.abs(size - textSize) > 0.5f) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
+        }
+        super.onMeasure(w, h)
+    }
 }
 
 /** Aparência: automática (segue o celular), clara ou escura. */
@@ -93,26 +128,28 @@ fun Context.icon(res: Int, color: Int, sizeDp: Int = 22): ImageView = ImageView(
     layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
 }
 
-fun Context.label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView = TextView(this).apply {
+/** [bold] = peso 600; [strong] = 700, para números e títulos; [fit] = uma linha que encolhe se não couber. */
+fun Context.label(text: String, sizeSp: Float, color: Int, bold: Boolean = false, strong: Boolean = false, fit: Boolean = false): TextView = (if (fit) FitText(this) else TextView(this)).apply {
     this.text = text; textSize = sizeSp; setTextColor(color)
-    typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+    typeface = F.of(context, if (strong) 700 else if (bold) 600 else 400)
+    if (strong) fontFeatureSettings = "tnum"
+    if (fit) { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     includeFontPadding = false
 }
 
 /** Botão com ícone + texto. */
-fun Context.pill(text: String, iconRes: Int, bg: Drawable, fg: Int, onClick: () -> Unit): LinearLayout =
+fun Context.pill(text: String, iconRes: Int, bg: Drawable, fg: Int, sizeSp: Float = 16f, onClick: () -> Unit): LinearLayout =
     LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
         minimumHeight = dp(54); setPadding(dp(18), dp(12), dp(18), dp(12))
-        background = touchable(bg, if (fg == Color.WHITE) Color.argb(50, 255, 255, 255) else Color.argb(30, 47, 75, 255))
+        background = touchable(bg, ripple(fg))
         isClickable = true; isFocusable = true
         addView(icon(iconRes, fg, 20))
-        addView(label(text, 16f, fg, true).apply { setPadding(dp(10), 0, 0, 0) })
+        addView(label(text, sizeSp, fg, true).apply { setPadding(dp(10), 0, 0, 0) })
         setOnClickListener { onClick() }
         contentDescription = text
     }
 
-fun View.lift(dpElev: Number) { elevation = context.dp(dpElev).toFloat() }
 
 /**
  * Cartão branco com sombra suave em volta toda (sem a mancha cinza nas pontas da sombra do sistema).
@@ -127,7 +164,7 @@ fun Context.softCard(radiusDp: Number = 20, spreadDp: Int = 7, content: android.
     }
     for (i in 0 until steps) {
         val a = 3 + i * 2                                   // mais transparente por fora, um pouco mais forte perto do cartão
-        layers += rounded(Color.argb(a, 24, 34, 90), radiusDp.toFloat() + (steps - i))
+        layers += rounded(Color.argb(a, 11, 31, 36), radiusDp.toFloat() + (steps - i))
         val d = dp(i); val down = dp(1)
         insets += intArrayOf(d, d + down / 2, d, maxOf(0, d - down))
     }

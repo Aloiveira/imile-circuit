@@ -55,7 +55,7 @@ class RouteMapView(ctx: Context) : View(ctx) {
     private fun sx(x: Float) = x * cam.scale + cam.tx
     private fun sy(y: Float) = y * cam.scale + cam.ty
 
-    init { contentDescription = "Mapa da rota"; setBackgroundColor(ink(0xEEF1F6, 0x141A2A)) }
+    init { contentDescription = "Mapa da rota"; setBackgroundColor(ink(0xEEF2F2, 0x121D20)) }
     private fun ink(light: Int, night: Int) = Color.rgb(((if (dark) night else light) shr 16) and 255, ((if (dark) night else light) shr 8) and 255, (if (dark) night else light) and 255)
 
     /**
@@ -237,7 +237,7 @@ class RouteMapView(ctx: Context) : View(ctx) {
 
     private val pFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pRoad = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val pName = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+    private val pName = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT; typeface = F.of(context, 600) }
     private val m = Matrix()
 
     /** Largura do miolo da rua (dp) em cada nível de zoom; 0 = não desenha. */
@@ -250,25 +250,25 @@ class RouteMapView(ctx: Context) : View(ctx) {
     private fun level(s: Float): Int { val z = s / den; return if (z < 0.05f) 0 else if (z < 0.2f) 1 else if (z < 0.7f) 2 else 3 }
 
     private fun paint(bw: Int, bh: Int, s: Float, tx: Float, ty: Float): Bitmap {
-        val b = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565); val c = Canvas(b); c.drawColor(ink(0xEEF1F6, 0x141A2A))
+        val b = Bitmap.createBitmap(bw, bh, Bitmap.Config.RGB_565); val c = Canvas(b); c.drawColor(ink(0xEEF2F2, 0x121D20))
         val lonAt = { px: Float -> lon0 + (px - tx) / s / (111_195 * cos(Math.toRadians(lat0))) }; val latAt = { py: Float -> lat0 - (py - ty) / s / 111_195 }
         val r0 = MapTiles.row(latAt(bh.toFloat())); val r1 = MapTiles.row(latAt(0f)); val c0 = MapTiles.col(lonAt(0f)); val c1 = MapTiles.col(lonAt(bw.toFloat()))
         val list = if ((r1 - r0 + 1L) * (c1 - c0 + 1L) > 70) { if (far == null) far = MapTiles.overview(context)?.let { build(it, false) }; listOfNotNull(far) }
         else (r0..r1).flatMap { r -> (c0..c1).mapNotNull { k -> val id = r * 100_000L + k; if (id !in tiles) tiles[id] = MapTiles.load(context, r, k)?.let { build(it, true) }; tiles[id] } }
         val lv = level(s); m.setScale(s, s); m.postTranslate(tx, ty); c.save(); c.concat(m)
         fun each(kind: Int, f: (Path) -> Unit) = list.forEach { d -> d.layers.forEach { if (it.kind == kind) f(it.path) } }
-        pFill.color = ink(0xCFE8CF, 0x1B3329); each(MapTiles.PARK) { c.drawPath(it, pFill) }
-        pFill.color = ink(0xA9D3F0, 0x17364F); each(MapTiles.WATER) { c.drawPath(it, pFill) }
+        pFill.color = ink(0xD3E8CC, 0x1C3324); each(MapTiles.PARK) { c.drawPath(it, pFill) }
+        pFill.color = ink(0xB5D8E6, 0x15394A); each(MapTiles.WATER) { c.drawPath(it, pFill) }
         pRoad.color = pFill.color; pRoad.strokeWidth = maxOf(2f * den / s, 6f); each(MapTiles.WATER_LINE) { c.drawPath(it, pRoad) }
         val kinds = intArrayOf(MapTiles.STREET, MapTiles.SECOND, MapTiles.MAIN, MapTiles.FAST)
         for (k in kinds) {                                              // todas as bordas primeiro, para os cruzamentos ficarem limpos
             val w = roadWidth(k, lv); if (w == 0f || (k == MapTiles.STREET && lv < 2)) continue
-            pRoad.color = when (k) { MapTiles.FAST -> ink(0xD9A441, 0x0D111D); MapTiles.MAIN -> ink(0xBAC3D6, 0x0D111D); MapTiles.SECOND -> ink(0xC6CDDD, 0x0D111D); else -> ink(0xD0D6E3, 0x0D111D) }
+            pRoad.color = when (k) { MapTiles.FAST -> ink(0xD9A441, 0x0A1214); MapTiles.MAIN -> ink(0xBCC8CB, 0x0A1214); MapTiles.SECOND -> ink(0xBCC8CB, 0x0A1214); else -> ink(0xD0D9DB, 0x0A1214) }
             pRoad.strokeWidth = (w + if (lv < 2) 1.5f else 2f) * den / s; each(k) { c.drawPath(it, pRoad) }
         }
         for (k in kinds) {
             val w = roadWidth(k, lv); if (w == 0f) continue
-            pRoad.color = when (k) { MapTiles.FAST -> ink(0xF7D58B, 0x6B5936); MapTiles.MAIN -> ink(0xFFFFFF, 0x56628A); MapTiles.SECOND -> ink(0xFFFFFF, 0x424E70); else -> if (lv < 2) ink(0xD0D6E3, 0x2F3954) else ink(0xFFFFFF, 0x343F5E) }
+            pRoad.color = when (k) { MapTiles.FAST -> ink(0xF7D58B, 0x6B5936); MapTiles.MAIN -> ink(0xFFFFFF, 0x4F6468); MapTiles.SECOND -> ink(0xFFFFFF, 0x3C4F53); else -> if (lv < 2) ink(0xD0D9DB, 0x2D3D41) else ink(0xFFFFFF, 0x2D3D41) }
             pRoad.strokeWidth = w * den / s; each(k) { c.drawPath(it, pRoad) }
         }
         c.restore()
@@ -287,15 +287,15 @@ class RouteMapView(ctx: Context) : View(ctx) {
             if (near.any { hypot(it[0] - at[0], it[1] - at[1]) < 190 * den }) continue      // o mesmo nome não se repete ao lado
             near += at.clone()
             val down = pName.textSize * 0.36f
-            pName.style = Paint.Style.STROKE; pName.strokeJoin = Paint.Join.ROUND; pName.strokeWidth = 3f * den; pName.color = ink(0xFFFFFF, 0x141A2A); c.drawTextOnPath(n.text, p, off, down, pName)
-            pName.style = Paint.Style.FILL; pName.color = ink(0x4A5272, 0xC3CBE4); c.drawTextOnPath(n.text, p, off, down, pName)
+            pName.style = Paint.Style.STROKE; pName.strokeJoin = Paint.Join.ROUND; pName.strokeWidth = 3f * den; pName.color = ink(0xFFFFFF, 0x121D20); c.drawTextOnPath(n.text, p, off, down, pName)
+            pName.style = Paint.Style.FILL; pName.color = ink(0x40545A, 0xC3D2D5); c.drawTextOnPath(n.text, p, off, down, pName)
         }
     }
 
     // ------------------------------------------------------------ rota e paradas
     private val pRoute = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val pDot = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val pText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; color = Color.WHITE; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD) }
+    private val pText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; color = Color.WHITE; typeface = F.of(context, 700) }
     private val pArea = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val gm = Matrix(); private val shape = Path(); private val box = RectF(); private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val pin = Path()
@@ -371,8 +371,8 @@ class RouteMapView(ctx: Context) : View(ctx) {
             val f = (upTo - i + 1).coerceIn(0f, 1f); if (f == 0f) break
             val a = line[i - 1]; val b = line[i]; shape.lineTo(sx(a.x + (b.x - a.x) * f), sy(a.y + (b.y - a.y) * f))
         }
-        val w = (if (level(cam.scale) == 3) 5f else 3.6f) * den; val col = ink(0x2F4BFF, 0x8FA2FF)
-        pRoute.color = ink(0xFFFFFF, 0x0D111D); pRoute.strokeWidth = w + 3 * den; c.drawPath(shape, pRoute)
+        val w = (if (level(cam.scale) == 3) 5f else 3.6f) * den; val col = ink(0x006875, 0x6FD8E3)
+        pRoute.color = ink(0xFFFFFF, 0x0A1214); pRoute.strokeWidth = w + 3 * den; c.drawPath(shape, pRoute)
         pRoute.color = col; pRoute.strokeWidth = w; c.drawPath(shape, pRoute)
         if (level(cam.scale) == 0 || progress < 1f) return
         // setas: para que lado a rota vai
@@ -385,7 +385,7 @@ class RouteMapView(ctx: Context) : View(ctx) {
                 val f = k / (n + 1f); val x = ax + (bx - ax) * f; val y = ay + (by - ay) * f
                 if (x < 0 || y < 0 || x > width || y > height) continue
                 pDot.color = col; c.drawCircle(x, y, 6.5f * den, pDot)
-                pRoute.color = ink(0xFFFFFF, 0x0F1322); val s = 3.4f * den
+                pRoute.color = ink(0xFFFFFF, 0x0A1214); val s = 3.4f * den
                 for (side in intArrayOf(1, -1)) c.drawLine(x + s * 0.7f * cos(a), y + s * 0.7f * sin(a), x + s * cos(a + side * 2.35f), y + s * sin(a + side * 2.35f), pRoute)
             }
         }

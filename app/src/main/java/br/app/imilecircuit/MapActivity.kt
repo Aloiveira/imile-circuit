@@ -57,7 +57,7 @@ class MapActivity : Activity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(C.head); setPadding(dp(8), dp(8), dp(14), dp(10)) }
         top.addView(icon(R.drawable.ic_close, Color.WHITE, 24).apply { contentDescription = "Voltar"; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { leave() } }, LinearLayout.LayoutParams(dp(48), dp(48)))
         val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, 0, 0) }
-        title = label("Rota", 18f, Color.WHITE, true); sub = label("Calculando…", 13f, Color.argb(225, 255, 255, 255)).apply { setPadding(0, dp(3), 0, 0) }; t.addView(title); t.addView(sub)
+        title = label("Rota", 18f, Color.WHITE, true); sub = label("Calculando…", 14f, C.topSub).apply { setPadding(0, dp(3), 0, 0) }; t.addView(title); t.addView(sub)
         top.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(icon(if (C.dark) R.drawable.ic_sun else R.drawable.ic_moon, Color.WHITE, 24).apply {
             contentDescription = if (C.dark) "Usar modo claro" else "Usar modo escuro"; setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -68,14 +68,14 @@ class MapActivity : Activity() {
         body = FrameLayout(this)
         map = RouteMapView(this).apply { onTap = ::tapped; onLasso = ::circled; onCrowd = ::crowd }
         // moldura: cantos redondos e borda por cima do mapa
-        frame = FrameLayout(this).apply { background = rounded(C.card, 22); clipToOutline = true; elevation = dp(4).toFloat(); foreground = rounded(Color.TRANSPARENT, 22, if (C.dark) Color.rgb(74, 86, 124) else Color.rgb(184, 194, 216), 2) }
+        frame = FrameLayout(this).apply { background = rounded(C.card, 20); clipToOutline = true; elevation = dp(4).toFloat(); foreground = rounded(Color.TRANSPARENT, 20, if (C.dark) Color.rgb(74, 97, 102) else Color.rgb(183, 198, 201), 2) }
         frame.addView(map, FrameLayout.LayoutParams(-1, -1))
-        frame.addView(label("© OpenStreetMap", 10f, C.mute).apply { setPadding(dp(7), dp(3), dp(7), dp(3)); background = rounded(C.card, 8); alpha = 0.88f; setOnClickListener { credits() } },
+        frame.addView(label("© OpenStreetMap", 12f, C.mute).apply { setPadding(dp(7), dp(3), dp(7), dp(3)); background = rounded(C.card, 8); alpha = 0.88f; setOnClickListener { credits() } },
             FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(10), dp(10), 0, 0) })
         body.addView(frame, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(12), dp(12), dp(12), dp(150)) })
         tools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; elevation = dp(6).toFloat() }
         fun tool(res: Int, what: String, act: () -> Unit) = tools.addView(FrameLayout(this).apply {
-            background = touchable(rounded(C.cardHi, 16, C.line), Color.argb(40, 47, 75, 255)); elevation = dp(4).toFloat(); contentDescription = what
+            background = touchable(rounded(C.cardHi, 16, C.line), ripple(C.primary)); elevation = dp(4).toFloat(); contentDescription = what
             addView(icon(res, C.ink, 24), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)); setOnClickListener { act() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(8) })
         tool(R.drawable.ic_fit, "Ver a rota toda") { map.fit() }; tool(R.drawable.ic_add, "Aproximar") { map.zoom(1.8f) }; tool(R.drawable.ic_remove, "Afastar") { map.zoom(1 / 1.8f) }
@@ -102,7 +102,7 @@ class MapActivity : Activity() {
         o.putString("escolhida", selected?.id); o.putBoolean("grupos", groups != null); o.putBoolean("desenhar", drawMode); o.putInt("ativo", active)
         if (day != null && map.width > 0) o.putFloatArray("vista", map.state())
     }
-    private fun credits() = Ask(this, Ask.Kind.INFO, "De onde vem o mapa", "Ruas, rios e parques: © colaboradores do OpenStreetMap (openstreetmap.org/copyright), licença ODbL.\n\nPosição dos endereços: IBGE, CNEFE 2022.\n\nTudo fica guardado no app. Nada é enviado pela internet.").main("Entendi").show()
+    private fun credits() = Ask(this, Ask.Kind.INFO, "De onde vem o mapa", "Ruas, rios e parques: © colaboradores do OpenStreetMap (openstreetmap.org/copyright), licença ODbL.\n\nPosição dos endereços: IBGE, CNEFE 2022.\n\nLetra do app: Figtree, © The Figtree Project Authors, licença SIL OFL 1.1.\n\nTudo fica guardado no app. Nada é enviado pela internet.").main("Entendi").show()
 
     // um cálculo só vale se nada mudou desde que ele começou
     private var job = 0; private var busy = false
@@ -165,21 +165,26 @@ class MapActivity : Activity() {
         when (now) { "grupos" -> groupPanel(g!!, same); "parada" -> { stopPanel(selected!!); map.post { selected?.let { map.reveal(it) } } }; "principal" -> mainPanel(off) }
     }
 
-    private fun button(text: String, main: Boolean, on: Boolean = true, act: () -> Unit) = label(text, 14.5f, if (main) Color.WHITE else C.primary, true).apply {
-        gravity = Gravity.CENTER; setPadding(dp(8), dp(14), dp(8), dp(14)); maxLines = 1; minHeight = dp(48); alpha = if (on) 1f else 0.45f; isEnabled = on
-        background = touchable(rounded(if (main) C.fill else C.soft, 14), Color.argb(50, if (main) 255 else 47, if (main) 255 else 75, 255)); setOnClickListener { act() }
+    private fun button(text: String, main: Boolean, on: Boolean = true, act: () -> Unit) = label(text, 16f, if (main) Color.WHITE else C.primary, true, fit = true).apply {
+        gravity = Gravity.CENTER; setPadding(dp(4), dp(14), dp(4), dp(14)); minHeight = dp(52); alpha = if (on) 1f else 0.45f; isEnabled = on
+        background = touchable(rounded(if (main) C.fill else C.soft, 16), ripple(if (main) Color.WHITE else C.primary)); setOnClickListener { act() }
     }
     private fun row(vararg b: View) = panel.addView(LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         b.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(8) }) }
     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
+    private fun link(res: Int, text: String, color: Int, act: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48)
+        background = touchable(rounded(Color.TRANSPARENT, 12), ripple(color)); setOnClickListener { act() }
+        addView(icon(res, color, 20)); addView(label(text, 14f, color, true).apply { setPadding(dp(10), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
     private fun mainPanel(off: Int) {
-        panel.addView(label("Toque numa parada para escolher a primeira, a última ou mudar de lugar.", 13f, C.mute).apply { setLineSpacing(0f, 1.15f) })
-        if (off > 0) panel.addView(label("Ver ${Day.stops(off)} sem posição no mapa", 13f, C.orangeInk, true).apply { gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44); setOnClickListener { listOff() } })
+        panel.addView(label("Toque numa parada para escolher a primeira, a última ou mudar de lugar.", 14f, C.mute).apply { setLineSpacing(0f, 1.15f) })
+        if (off > 0) panel.addView(link(R.drawable.ic_warn, "Ver ${Day.stops(off)} sem posição no mapa", C.orangeInk) { listOff() })
         val mine = Region.ceps(this)
-        if (mine.isEmpty() || hasZone) panel.addView(label(if (mine.isEmpty()) "Marque os CEPs que você faz para ver a sua zona" else "Ver a minha zona de CEP inteira", 13f, C.primary, true).apply {
-            gravity = Gravity.CENTER_VERTICAL; minHeight = dp(44); setOnClickListener { if (mine.isEmpty()) openCeps() else map.fitZone() } })
+        if (mine.isEmpty() || hasZone) panel.addView(link(R.drawable.ic_pin, if (mine.isEmpty()) "Marque os CEPs que você faz para ver a sua zona" else "Ver a minha zona de CEP inteira", C.primary) { if (mine.isEmpty()) openCeps() else map.fitZone() })
         before?.let { b -> row(button("Desfazer a última ordem", false) { cancelJob(); route = b.first; first = b.second; last = b.third; prevFirst = first; prevLast = last; before = null; keep(); draw() }) }
         row(button("Ordem automática", true) { confirmNumbers { reorder { Route.optimize(route, route.filter { it.id == first }.take(1), route.firstOrNull { it.id == last }) } } },
             button("Montar em grupos", false) { openGroups() })
@@ -188,10 +193,10 @@ class MapActivity : Activity() {
     private fun stopPanel(s: Organizer.Stop) {
         val i = route.indexOf(s)
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(label("${i + 1}", 15f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.orangeFill, 99) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        head.addView(label("${i + 1}", 18f, Color.WHITE, strong = true, fit = true).apply { gravity = Gravity.CENTER; background = rounded(C.orangeFill, 12) }, LinearLayout.LayoutParams(dp(40), dp(40)))
         val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
-        t.addView(label(s.title, 16f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        t.addView(label(listOf(Day.packs(s.packages), s.district, s.cepText).filter { it.isNotBlank() }.joinToString(" · "), 13f, C.mute).apply { setPadding(0, dp(3), 0, 0) })
+        t.addView(label(s.title, 18f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        t.addView(label(listOf(Day.packs(s.packages), s.district, s.cepText).filter { it.isNotBlank() }.joinToString(" · "), 14f, C.mute).apply { setPadding(0, dp(3), 0, 0) })
         head.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(icon(R.drawable.ic_close, C.mute, 24).apply { contentDescription = "Fechar"; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { selected = null; draw() } }, LinearLayout.LayoutParams(dp(48), dp(48)))
         panel.addView(head)
@@ -225,9 +230,9 @@ class MapActivity : Activity() {
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
         fun chip(n: String, text: String, color: Int, on: Boolean, act: () -> Unit) = chips.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(7), 0, dp(14), 0)
-            background = touchable(if (on) rounded(C.soft, 99, C.primary, 2) else rounded(C.card, 99, C.line), Color.argb(40, 47, 75, 255))
-            if (n.isNotEmpty()) addView(label(n, 14f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(color, 99) }, LinearLayout.LayoutParams(dp(32), dp(32)))
-            addView(label(text, 14f, C.ink, true).apply { setPadding(dp(8), 0, 0, 0) }); setOnClickListener { act() }
+            background = touchable(if (on) rounded(C.soft, 99, C.primary, 2) else rounded(C.card, 99, C.outline), ripple(C.primary))
+            if (n.isNotEmpty()) addView(label(n, 16f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(color, 99) }, LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(label(text, 16f, C.ink, true).apply { setPadding(dp(8), 0, 0, 0) }); setOnClickListener { act() }
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8) })
         g.forEachIndexed { i, x -> chip("${i + 1}", Day.stops(x.stops.size) + if (active == i) "  ⋮" else "", tone(i), active == i) { if (active == i) groupMenu(i) else { active = i; draw() } } }
         chip("+", "Novo grupo", tone(g.size), active < 0) { active = -1; drawMode = true; draw() }
@@ -348,8 +353,8 @@ class MapActivity : Activity() {
 
     private fun askPosition(s: Organizer.Stop) {
         val e = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; hint = "Posição"; setText("${route.indexOf(s) + 1}"); selectAll() }
-        Ask(this, Ask.Kind.INFO, "Posição na rota", "De 1 a ${route.size}. As outras paradas se ajustam.", R.drawable.ic_list).field(e)
-            .main("Mudar") {
+        val ask = Ask(this, Ask.Kind.INFO, "Posição na rota", "De 1 a ${route.size}. As outras paradas se ajustam.", R.drawable.ic_list).field(e)
+        ask.main("Mudar", { e.text.toString().toIntOrNull() != null || ask.fail("Digite um número de 1 a ${route.size}") }) {
                 val n = e.text.toString().toIntOrNull()?.coerceIn(1, route.size) ?: return@main
                 confirmNumbers {
                     cancelJob(); before = Triple(route, first, last)

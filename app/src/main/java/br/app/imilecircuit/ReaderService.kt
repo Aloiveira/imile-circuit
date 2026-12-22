@@ -932,7 +932,7 @@ class ReaderService : AccessibilityService() {
             setImageResource(R.drawable.ic_refresh)
             imageTintList = android.content.res.ColorStateList.valueOf(C.primary)
             setPadding(dp(11), dp(11), dp(11), dp(11)); contentDescription = "Reler a lista do começo"
-            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 47, 75, 255))
+            background = touchable(rounded(Color.TRANSPARENT, 99), ripple(C.primary))
             isClickable = true
             setOnClickListener { reread() }
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(4) })
@@ -940,7 +940,7 @@ class ReaderService : AccessibilityService() {
             setImageResource(R.drawable.ic_check)
             imageTintList = android.content.res.ColorStateList.valueOf(C.ok)
             setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Concluir e voltar ao PackRota"
-            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 31, 169, 113))
+            background = touchable(rounded(Color.TRANSPARENT, 99), ripple(C.ok))
             isClickable = true
             setOnClickListener {
                 stopScan(null)
@@ -951,7 +951,7 @@ class ReaderService : AccessibilityService() {
             setImageResource(R.drawable.ic_close)
             imageTintList = android.content.res.ColorStateList.valueOf(C.mute)
             setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Fechar a bolha"
-            background = touchable(rounded(Color.TRANSPARENT, 99), Color.argb(40, 16, 21, 48))
+            background = touchable(rounded(Color.TRANSPARENT, 99), ripple(C.mute))
             isClickable = true
             setOnClickListener {
                 stopScan(null); closed(true); hideOverlay()
@@ -961,7 +961,7 @@ class ReaderService : AccessibilityService() {
         root.addView(capsule, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val fb = label("", 12f, Color.WHITE, true).apply {
-            background = rounded(Color.argb(240, 16, 21, 48), 12)
+            background = rounded(Color.argb(240, 11, 31, 36), 12)
             setPadding(dp(10), dp(7), dp(10), dp(7)); visibility = View.GONE; gravity = Gravity.CENTER
             maxWidth = dp(140)
         }

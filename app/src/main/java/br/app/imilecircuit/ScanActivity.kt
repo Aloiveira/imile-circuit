@@ -130,11 +130,11 @@ class ScanActivity : ComponentActivity() {
         }
         top.addView(roundIcon(R.drawable.ic_close, "Fechar") { finish() })
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-        titles.addView(label("Bipagem", 20f, Color.WHITE, true))
-        progress = label("", 13f, Color.argb(220, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) }
+        titles.addView(label("Bipagem", 22f, Color.WHITE, strong = true))
+        progress = label("", 16f, C.topSub).apply { setPadding(0, dp(4), 0, 0) }
         titles.addView(progress)
         top.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(roundIcon(R.drawable.ic_scan, "Lanterna") {
+        top.addView(roundIcon(R.drawable.ic_torch, "Lanterna") {
             torch = !torch; camera?.cameraControl?.enableTorch(torch)
         })
         root.addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
@@ -143,7 +143,7 @@ class ScanActivity : ComponentActivity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(22))
         }
-        hint = label("Aponte para o código de barras do pacote", 14f, Color.WHITE, true).apply {
+        hint = label("Aponte para o código de barras do pacote", 16f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; background = rounded(Color.argb(170, 0, 0, 0), 99); setPadding(dp(14), dp(9), dp(14), dp(9))
         }
         bottom.addView(hint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -151,15 +151,15 @@ class ScanActivity : ComponentActivity() {
         })
         resultCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(C.card, 22); setPadding(dp(14), dp(14), dp(16), dp(14)); elevation = dp(8).toFloat()
+            background = rounded(C.card, 20); setPadding(dp(14), dp(14), dp(16), dp(14)); elevation = dp(8).toFloat()
             visibility = View.INVISIBLE
         }
-        resNumber = label("", 26f, Color.WHITE, true).apply { gravity = Gravity.CENTER; background = rounded(C.okFill, 18) }
+        resNumber = label("", 28f, Color.WHITE, strong = true).apply { gravity = Gravity.CENTER; background = rounded(C.okFill, 18) }
         resultCard.addView(resNumber, LinearLayout.LayoutParams(dp(72), dp(72)))
         val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
-        resTitle = label("", 17f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        resSub = label("", 14f, C.mute).apply { setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        resInfo = label("", 13f, C.ok, true).apply { setPadding(0, dp(6), 0, 0) }
+        resTitle = label("", 18f, C.ink, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        resSub = label("", 16f, C.mute).apply { setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        resInfo = label("", 14f, C.ok, true).apply { setPadding(0, dp(6), 0, 0) }
         txt.addView(resTitle); txt.addView(resSub); txt.addView(resInfo)
         resultCard.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bottom.addView(resultCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -172,7 +172,7 @@ class ScanActivity : ComponentActivity() {
         addView(ImageView(context).apply { setImageResource(res); imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) },
             FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
         setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
     }
 
     private enum class Kind { OK, REPEAT, UNKNOWN, EXTRA }
@@ -182,7 +182,7 @@ class ScanActivity : ComponentActivity() {
         val solid = when (kind) { Kind.OK -> C.okFill; Kind.REPEAT, Kind.EXTRA -> C.warnFill; Kind.UNKNOWN -> C.dangerFill }
         resNumber.text = number
         resNumber.background = rounded(solid, 18)
-        resNumber.textSize = if (number.length > 3) 18f else 26f
+        resNumber.textSize = if (number.length > 3) 18f else 28f
         resTitle.text = title; resSub.text = sub
         resInfo.text = info; resInfo.setTextColor(color)
         resultCard.visibility = View.VISIBLE

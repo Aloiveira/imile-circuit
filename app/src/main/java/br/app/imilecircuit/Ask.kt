@@ -29,11 +29,11 @@ fun ripple(color: Int): Int = Color.argb(45, Color.red(color), Color.green(color
 
 /** Campo de texto das janelas: fundo suave, cantos redondos e borda forte quando está em uso. */
 fun EditText.askStyle(): EditText = apply {
-    textSize = 18f; setTextColor(C.ink); setHintTextColor(C.hint)
+    textSize = 18f; typeface = F.of(context, 400); setTextColor(C.ink); setHintTextColor(C.hint)
     minimumHeight = context.dp(54); setPadding(context.dp(16), context.dp(12), context.dp(16), context.dp(12))
     background = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), context.rounded(C.bg, 16, C.primary, 2))
-        addState(intArrayOf(), context.rounded(C.bg, 16, C.line, 1))
+        addState(intArrayOf(), context.rounded(C.bg, 16, C.outline, 1))
     }
 }
 
@@ -53,28 +53,45 @@ class Ask(private val ctx: Context, private val kind: Kind, private val title: S
     private val buttons = Buttons(ctx)
     private var body: View? = null
     private var focus: EditText? = null
+    private var error: android.widget.TextView? = null
     private var options: List<Option>? = null
     private var done = false      // dois toques rápidos valem um só
 
     /** Conteúdo próprio; [focus] é o campo que abre com o teclado. */
     fun body(v: View, focus: EditText? = null) = apply { body = v; this.focus = focus }
-    fun field(e: EditText) = body(e.askStyle(), e)
+    fun field(e: EditText): Ask {
+        val msg = ctx.label("", 14f, C.danger, true).apply { setPadding(ctx.dp(4), ctx.dp(8), ctx.dp(4), 0); visibility = View.GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE }
+        error = msg; e.askStyle()
+        e.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { if (msg.visibility != View.GONE) { msg.visibility = View.GONE; e.askStyle() } }
+        })
+        return body(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(e, LinearLayout.LayoutParams(FILL, WRAP)); addView(msg, LinearLayout.LayoutParams(FILL, WRAP)) }, e)
+    }
+    /** Mostra o erro embaixo do campo e devolve falso, para usar em [main]. */
+    fun fail(text: String): Boolean {
+        val msg = error ?: return false
+        msg.text = text; msg.visibility = View.VISIBLE; focus?.background = ctx.rounded(C.bg, 16, C.danger, 2)
+        msg.post { msg.requestRectangleOnScreen(Rect(0, 0, msg.width, msg.height)) }
+        return false
+    }
     fun options(l: List<Option>) = apply { options = l }
 
     /** Botão principal. Se [valid] devolver falso, a janela continua aberta e nada é feito. */
     fun main(text: String, valid: () -> Boolean = { true }, act: () -> Unit = {}) =
-        button(text, ctx.gradient(C.fill, C.fill2, radiusDp = 99), Color.WHITE, valid, act)
+        button(text, ctx.rounded(C.fill, 16), Color.WHITE, valid, act)
     /** Botão principal de ação que apaga ou remove. */
-    fun danger(text: String, act: () -> Unit) = button(text, ctx.rounded(C.dangerFill, 99), Color.WHITE, { true }, act)
+    fun danger(text: String, act: () -> Unit) = button(text, ctx.rounded(C.dangerFill, 16), Color.WHITE, { true }, act)
     /** Botão secundário; sem ação, só fecha. */
-    fun other(text: String, act: () -> Unit = {}) = button(text, ctx.rounded(C.soft, 99), C.primary, { true }, act)
+    fun other(text: String, act: () -> Unit = {}) = button(text, ctx.rounded(C.soft, 16), C.primary, { true }, act)
 
     private fun button(text: String, bg: Drawable, fg: Int, valid: () -> Boolean, act: () -> Unit) = apply {
         buttons.addView(tap(text, bg, fg) { if (valid()) close(act) }.apply { gravity = Gravity.CENTER })
     }
     private fun tap(text: String, bg: Drawable, fg: Int, onClick: () -> Unit) = Button(ctx, null, 0).apply {
         this.text = text; isAllCaps = false; textSize = 16f; setTextColor(fg); includeFontPadding = false
-        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        typeface = F.of(ctx, 600)
         minimumHeight = ctx.dp(54); setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(12))
         background = ctx.touchable(bg, ripple(fg)); isFocusable = true; setOnClickListener { onClick() }
     }
@@ -88,7 +105,7 @@ class Ask(private val ctx: Context, private val kind: Kind, private val title: S
             background = ctx.rounded(kind.soft, 99); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(ctx.icon(iconRes, kind.tint), FrameLayout.LayoutParams(ctx.dp(size / 2), ctx.dp(size / 2), Gravity.CENTER))
         }
-        val head = ctx.label(title, if (compact) 20f else 22f, C.ink, true).apply { setLineSpacing(0f, 1.1f); isAccessibilityHeading = true; id = android.R.id.title }
+        val head = ctx.label(title, 22f, C.ink, strong = true).apply { setLineSpacing(0f, 1.1f); isAccessibilityHeading = true; id = android.R.id.title }
         return LinearLayout(ctx).apply {
             gravity = Gravity.CENTER; orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             addView(circle, LinearLayout.LayoutParams(ctx.dp(size), ctx.dp(size)))
@@ -141,7 +158,7 @@ class Ask(private val ctx: Context, private val kind: Kind, private val title: S
     /** Cartão que rola inteiro; os botões ficam presos embaixo enquanto houver altura (sem teclado apertando a tela). */
     private class Card(ctx: Context, inner: View, private val foot: View, private val line: View, private val turned: (Configuration) -> Unit) : ScrollView(ctx) {
         init {
-            background = ctx.rounded(C.cardHi, 28, if (C.dark) C.line else null); clipToOutline = true
+            background = ctx.rounded(C.cardHi, 24, if (C.dark) C.line else null); clipToOutline = true
             addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(inner, LinearLayout.LayoutParams(FILL, WRAP)); addView(foot, LinearLayout.LayoutParams(FILL, WRAP)) }, LayoutParams(FILL, WRAP))
         }
         private fun pinned() = height >= foot.height + context.dp(140)

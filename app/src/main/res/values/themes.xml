@@ -1,32 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">#2F4BFF</item>
-        <item name="android:colorPrimaryDark">#3557FF</item>
-        <item name="android:colorAccent">#2F4BFF</item>
-        <item name="android:windowBackground">#F5F6FA</item>
-        <item name="android:statusBarColor">#3557FF</item>
-        <item name="android:navigationBarColor">#F5F6FA</item>
+        <item name="android:colorPrimary">#006875</item>
+        <item name="android:colorPrimaryDark">#004F5B</item>
+        <item name="android:colorAccent">#00606D</item>
+        <item name="android:windowBackground">#F3F6F6</item>
+        <item name="android:statusBarColor">#004F5B</item>
+        <item name="android:navigationBarColor">#F3F6F6</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
     <style name="AppThemeLight" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">#2F4BFF</item>
-        <item name="android:colorPrimaryDark">#3557FF</item>
-        <item name="android:colorAccent">#2F4BFF</item>
-        <item name="android:windowBackground">#F5F6FA</item>
-        <item name="android:statusBarColor">#3557FF</item>
-        <item name="android:navigationBarColor">#F5F6FA</item>
+        <item name="android:colorPrimary">#006875</item>
+        <item name="android:colorPrimaryDark">#004F5B</item>
+        <item name="android:colorAccent">#00606D</item>
+        <item name="android:windowBackground">#F3F6F6</item>
+        <item name="android:statusBarColor">#004F5B</item>
+        <item name="android:navigationBarColor">#F3F6F6</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
     <style name="AppThemeDark" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#2F4BFF</item>
-        <item name="android:colorPrimaryDark">#3557FF</item>
-        <item name="android:colorAccent">#A5B4FF</item>
-        <item name="android:windowBackground">#0F1322</item>
-        <item name="android:statusBarColor">#3557FF</item>
-        <item name="android:navigationBarColor">#0F1322</item>
+        <item name="android:colorPrimary">#007F8D</item>
+        <item name="android:colorPrimaryDark">#004F5B</item>
+        <item name="android:colorAccent">#6FD8E3</item>
+        <item name="android:windowBackground">#0C1517</item>
+        <item name="android:statusBarColor">#004F5B</item>
+        <item name="android:navigationBarColor">#0C1517</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>

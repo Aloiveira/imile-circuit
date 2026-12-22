@@ -216,26 +216,26 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
         orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         background = svc.rounded(C.cardHi, if (vertical) 20 else 99, C.line, 1)
     }
-    private fun button(text: String, color: Int, act: () -> Unit) = svc.label(text, 14f, Color.WHITE, true).apply {
-        gravity = Gravity.CENTER; background = svc.touchable(svc.rounded(color, 99)); setPadding(svc.dp(18), svc.dp(13), svc.dp(18), svc.dp(13)); setOnClickListener { act() }
+    private fun button(text: String, color: Int, act: () -> Unit) = svc.label(text, 16f, Color.WHITE, true).apply {
+        gravity = Gravity.CENTER; background = svc.touchable(svc.rounded(color, 16)); setPadding(svc.dp(18), svc.dp(13), svc.dp(18), svc.dp(13)); setOnClickListener { act() }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun showBubble() {
         val b = box(false).apply { setPadding(svc.dp(14), svc.dp(4), svc.dp(4), svc.dp(4)) }
         val go = LinearLayout(svc).apply {
-            gravity = Gravity.CENTER_VERTICAL; contentDescription = "Preencher pacotes no Circuit"; minimumHeight = svc.dp(44)
-            addView(svc.icon(R.drawable.ic_box, C.orange, 20)); addView(svc.label("Preencher pacotes", 14f, C.ink, true).apply { setPadding(svc.dp(8), 0, svc.dp(6), 0) })
+            gravity = Gravity.CENTER_VERTICAL; contentDescription = "Preencher pacotes no Circuit"; minimumHeight = svc.dp(48)
+            addView(svc.icon(R.drawable.ic_box, C.primary, 20)); addView(svc.label("Preencher pacotes", 16f, C.ink, true).apply { setPadding(svc.dp(8), 0, svc.dp(6), 0) })
         }
         b.addView(go)
         b.addView(ImageView(svc).apply {
-            setImageResource(R.drawable.ic_close); imageTintList = android.content.res.ColorStateList.valueOf(C.mute); setPadding(svc.dp(13), svc.dp(13), svc.dp(13), svc.dp(13))
+            setImageResource(R.drawable.ic_close); imageTintList = android.content.res.ColorStateList.valueOf(C.mute); setPadding(svc.dp(14), svc.dp(14), svc.dp(14), svc.dp(14))
             contentDescription = "Dispensar"
             setOnClickListener {
                 CircuitPlan.dismiss(svc, true); hide()
                 android.widget.Toast.makeText(svc, "Para voltar: PackRota → Paradas → Preencher pacotes no Circuit", android.widget.Toast.LENGTH_LONG).show()
             }
-        }, LinearLayout.LayoutParams(svc.dp(44), svc.dp(44)))
+        }, LinearLayout.LayoutParams(svc.dp(48), svc.dp(48)))
         val sh = svc.resources.displayMetrics.heightPixels
         val p = show(b, ViewGroup.LayoutParams.WRAP_CONTENT, false) { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = svc.dp(96) } ?: return
         // toque começa; arrastar tira do caminho
@@ -276,10 +276,10 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
 
     private fun showResult(res: CircuitPlan.Result) {
         val b = box(true).apply { setPadding(svc.dp(20), svc.dp(18), svc.dp(20), svc.dp(14)) }
-        b.addView(svc.label(res.title, 17f, if (res.all) C.ok else C.ink, true).apply { setLineSpacing(0f, 1.15f) })
+        b.addView(svc.label(res.title, 18f, if (res.all) C.ok else C.ink, true).apply { setLineSpacing(0f, 1.15f) })
         if (res.body.isNotEmpty()) {
             val lines = res.body.count { it == '\n' } + 1
-            b.addView(ScrollView(svc).apply { addView(svc.label(res.body, 14f, C.mute).apply { setLineSpacing(0f, 1.25f) }) },
+            b.addView(ScrollView(svc).apply { addView(svc.label(res.body, 16f, C.mute).apply { setLineSpacing(0f, 1.25f) }) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (lines > 9) svc.dp(260) else ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = svc.dp(10) })
         }
         val row = LinearLayout(svc).apply { gravity = Gravity.END }

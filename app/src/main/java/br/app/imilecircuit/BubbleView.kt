@@ -14,7 +14,7 @@ import android.view.animation.LinearInterpolator
 
 /**
  * Botão redondo da cápsula flutuante: laranja (cor do PackRota) com o ícone de leitura.
- * Lendo: fica azul, mostra "pausa" e um anel girando. Pulso suave quando entra entrega nova.
+ * Lendo: fica petróleo, mostra "pausa" e um anel girando. Pulso suave quando entra entrega nova.
  */
 class BubbleView(ctx: Context) : View(ctx) {
 
@@ -32,8 +32,8 @@ class BubbleView(ctx: Context) : View(ctx) {
     private var angle = 0f
     // prontos uma vez só: recriar a cada quadro do anel girando gastava à toa
     private fun shade(a: String, b: String) = LinearGradient(5 * d, 5 * d, 55 * d, 55 * d, Color.parseColor(a), Color.parseColor(b), Shader.TileMode.CLAMP)
-    private val reading = shade("#3D5BFF", "#1F2FC4")
-    private val idle = shade("#FF9A3D", "#EE5A1F")
+    private val reading = shade("#007F8D", "#004F5B")
+    private val idle = shade("#C24E00", "#A83C00")
     private var pulse = 0f
 
     private val spin = ValueAnimator.ofFloat(0f, 360f).apply {
@@ -57,7 +57,7 @@ class BubbleView(ctx: Context) : View(ctx) {
         val r = 25 * d
         if (pulse > 0f && pulse < 1f) {
             fill.shader = null
-            fill.color = Color.argb((90 * (1 - pulse)).toInt(), 255, 138, 42)
+            fill.color = Color.argb((90 * (1 - pulse)).toInt(), 194, 78, 0)
             c.drawCircle(cx, cy, r + 5 * d * pulse, fill)
         }
         fill.color = Color.WHITE   // opaco: o pulso deixava a tinta transparente e a bolinha sumia
