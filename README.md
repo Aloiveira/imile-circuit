@@ -16,6 +16,10 @@ O arquivo `packrota.apk` aparece em **Releases** do repositório.
 
 Pacotes são as entregas; paradas são os endereços (mesma rua e mesmo número).
 
+## Mapa, CEP e ordem
+**Mapa e rota** desenha as paradas sem internet e sugere a ordem (linha reta, sem mão de rua). No Circuit, use ⋮ → **Pular otimização** para manter a ordem.
+Ruas, CEPs e posições: IBGE, Cadastro Nacional de Endereços para Fins Estatísticos (CNEFE), Censo 2022 — São Paulo, Taboão da Serra, Embu das Artes e Itapecerica da Serra. Gerado por `ferramentas/ler_cnefe.py` e `ferramentas/ruas_ibge.py`.
+
 ## Testes
 `gradle :app:testDebugUnitTest` roda as regras de endereço, contagem, ganhos e bipagem.
 
