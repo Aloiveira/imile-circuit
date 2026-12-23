@@ -236,7 +236,6 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
                 android.widget.Toast.makeText(svc, "Para voltar: PackRota → Paradas → Preencher pacotes no Circuit", android.widget.Toast.LENGTH_LONG).show()
             }
         }, LinearLayout.LayoutParams(svc.dp(48), svc.dp(48)))
-        val sh = svc.resources.displayMetrics.heightPixels
         val p = show(b, ViewGroup.LayoutParams.WRAP_CONTENT, false) { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = svc.dp(96) } ?: return
         // toque começa; arrastar tira do caminho
         val slop = android.view.ViewConfiguration.get(svc).scaledTouchSlop; var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var drag = false
@@ -245,7 +244,7 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = p.x; oy = p.y; drag = false }
                 MotionEvent.ACTION_MOVE -> {
                     if (abs(e.rawX - sx) > slop || abs(e.rawY - sy) > slop) drag = true
-                    if (drag) { p.x = (ox + e.rawX - sx).toInt(); p.y = (oy + e.rawY - sy).toInt().coerceIn(0, maxOf(0, sh - b.height)); runCatching { wm.updateViewLayout(b, p) } }
+                    if (drag) { p.x = (ox + e.rawX - sx).toInt(); p.y = (oy + e.rawY - sy).toInt().coerceIn(0, maxOf(0, svc.resources.displayMetrics.heightPixels - b.height)); runCatching { wm.updateViewLayout(b, p) } }
                 }
                 MotionEvent.ACTION_UP -> if (!drag) start()
             }
@@ -270,7 +269,7 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
             true
         }
         // abaixo do "Concluído" da parada, que fica no alto da tela; sem a barra na tela, não começa
-        if (show(b, svc.resources.displayMetrics.widthPixels - svc.dp(24), true) { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = svc.dp(76) } == null) stop = "Não consegui mostrar o botão Parar. Tente de novo"
+        if (show(b, Fit.floating(svc, 24), true) { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = svc.dp(76) } == null) stop = "Não consegui mostrar o botão Parar. Tente de novo"
         status = t
     }
 
@@ -288,6 +287,6 @@ class CircuitFiller(private val svc: ReaderService) : Hands {
         row.addView(button("Fechar", C.offFill) { pending = null; hide(); if (res.all) CircuitPlan.dismiss(svc, true) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (pilha) topMargin = svc.dp(8) else marginStart = svc.dp(8) })
         b.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = svc.dp(14) })
-        show(b, svc.resources.displayMetrics.widthPixels - svc.dp(32), false) { gravity = Gravity.CENTER }
+        show(b, Fit.floating(svc, 32), false) { gravity = Gravity.CENTER }
     }
 }

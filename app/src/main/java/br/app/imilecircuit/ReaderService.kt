@@ -48,9 +48,12 @@ class ReaderService : AccessibilityService() {
     companion object {
         @Volatile var running = false
         @Volatile var instance: ReaderService? = null
-        /** Chamado ao abrir o app de entregas pelo PackRota: procura a janela por alguns segundos e mostra a bolha. */
         /** Chamado ao tocar em "Abrir app de entregas": a bolha volta, mesmo que tenha sido fechada no X. */
-        fun wakeUp() { instance?.let { s -> s.closed(false); s.main.post { s.wake(0) } } }
+        fun wakeUp(ctx: Context) {
+            // desfaz o X mesmo com o serviço ainda subindo: senão ele liga e a bolha continua escondida
+            ctx.getSharedPreferences("config", MODE_PRIVATE).edit().putBoolean("bolha_fechada", false).apply()
+            instance?.let { s -> s.main.post { s.wake(0) } }
+        }
         /** Botão "Preencher pacotes no Circuit": mostra a bolha dele. false = a leitura não está ligada agora. */
         fun wakeFiller(): Boolean = instance?.let { it.filler.wake(); true } ?: false
         @Volatile var lastDump = ""
@@ -115,10 +118,7 @@ class ReaderService : AccessibilityService() {
     private var sameCount = 0
     private var lastSig = ""
     private var pageRetry = 1
-    private var prevSigSet: Set<String> = emptySet()
-    private var recovering = false
     private var rereads = 0
-    private var overlapFixes = 0
     private var scanStart = 0L
     private var attempt = 1          // 1ª leitura; 2ª e 3ª são releituras automáticas (mais devagar)
     private var passSeen = 0         // entregas já vistas quando a tentativa começou
@@ -139,6 +139,7 @@ class ReaderService : AccessibilityService() {
     // bolha
     private var overlay: View? = null
     private var overlayAt = 0L
+    private var overlayParams: WindowManager.LayoutParams? = null
     private var bubble: BubbleView? = null
     private var feedback: TextView? = null
     private val hideFeedback = Runnable { feedback?.animate()?.alpha(0f)?.setDuration(250)?.withEndAction { feedback?.visibility = View.GONE }?.start() }
@@ -607,7 +608,7 @@ class ReaderService : AccessibilityService() {
         if (scanning) { if (SystemClock.uptimeMillis() - scanStart > 900) stopScan("Leitura parada"); return }      // toque duplo sem querer não para a leitura
         scanning = true; busy = false; val id = ++scanId; justScrolled = false; steps = 0; sameCount = 0; lastSig = ""; actionScrollWorks = false
         attempt = 1; passSeen = 0; Store.beginRead(); scanDay = dayTotal()
-        pageRetry = 1; prevSigSet = emptySet(); recovering = false; rereads = 0; overlapFixes = 0; photos = 0; scanStart = SystemClock.uptimeMillis()
+        pageRetry = 1; rereads = 0; photos = 0; scanStart = SystemClock.uptimeMillis()
         seenTo = -1; gaps = 0; posCount = 0; posMaxY = 0; posTo = -1; posFrom = -1
         commandScroll = true; fastEvents(true)
         total = null; totalCards = null      // a primeira página lê de novo o total da tela atual
@@ -704,8 +705,6 @@ class ReaderService : AccessibilityService() {
             if (justScrolled && sigNow == lastSig && !atListEnd()) { justScrolled = false; rereads++; worker.postDelayed({ freshScreen(); readPage(id) }, 150); return@capture }
             pageRetry = 1
             // (a volta automática "pulou cards?" saiu: dava alarme falso com card meio cortado e podia acionar o "puxar para atualizar")
-            prevSigSet = sigNow.split('|').filter { it.isNotEmpty() }.toSet()
-            recovering = false
             steps++
             val sig = lastPageSig
             if (sig == lastSig) sameCount++ else sameCount = 0
@@ -746,7 +745,7 @@ class ReaderService : AccessibilityService() {
         val t = tally()
         if (t.missing && attempt < 3 && (attempt == 1 || t.cards > passSeen)) {
             attempt++; passSeen = t.cards; commandScroll = false
-            steps = 0; sameCount = 0; lastSig = ""; prevSigSet = emptySet(); recovering = false; seenTo = -1
+            steps = 0; sameCount = 0; lastSig = ""; seenTo = -1
             synchronized(this) { recent.clear() }
             val msg = t.retry(attempt)
             ui { say(msg) }
@@ -833,28 +832,6 @@ class ReaderService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 val hold = Path().apply { moveTo(x, y2); lineTo(x, y2 + 1f) }
                 val stay = stroke.continueStroke(hold, 0, 70L, false)
-                val ok2 = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
-                    override fun onCancelled(gestureDescription: GestureDescription?) { next() }
-                }, null)
-                if (!ok2) next()
-            }
-            override fun onCancelled(gestureDescription: GestureDescription?) { next() }
-        }, null)
-        if (!ok) next()
-    }
-
-    /** Arrasta para baixo (a lista sobe) px pixels, sem embalo. */
-    private fun swipeBack(list: Rect, px: Int, then: () -> Unit) {
-        val x = list.centerX().toFloat()
-        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-        val y1 = (list.top + dp(16)).toFloat()
-        val y2 = (y1 + px + slop).coerceAtMost((list.bottom - dp(8)).toFloat())
-        val stroke = GestureDescription.StrokeDescription(Path().apply { moveTo(x, y1); lineTo(x, y2) }, 0, 260L, true)
-        val next = { worker.post { then() }; Unit }
-        val ok = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                val stay = stroke.continueStroke(Path().apply { moveTo(x, y2); lineTo(x, y2 - 1f) }, 0, 70L, false)
                 val ok2 = dispatchGesture(GestureDescription.Builder().addStroke(stay).build(), object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) { lastScrollAt = SystemClock.uptimeMillis(); next() }
                     override fun onCancelled(gestureDescription: GestureDescription?) { next() }
@@ -978,7 +955,7 @@ class ReaderService : AccessibilityService() {
             gravity = Gravity.TOP or Gravity.START
             val prefs = getSharedPreferences("config", MODE_PRIVATE)
             x = prefs.getInt("bolha_x", dm.widthPixels - dp(84))
-            y = prefs.getInt("bolha_y", (dm.heightPixels * 0.45f).toInt())
+            y = prefs.getInt("bolha_y", (dm.heightPixels * 0.45f).toInt()).coerceIn(0, maxOf(0, dm.heightPixels - dp(140)))      // guardada com o tablet em outra posição
         }
 
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
@@ -990,7 +967,7 @@ class ReaderService : AccessibilityService() {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
                     if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
                     if (dragging) {
-                        params.x = (ox + dx).toInt(); params.y = (oy + dy).toInt().coerceIn(0, dm.heightPixels - root.height)
+                        params.x = (ox + dx).toInt(); params.y = (oy + dy).toInt().coerceIn(0, maxOf(0, resources.displayMetrics.heightPixels - root.height))
                         runCatching { wm.updateViewLayout(root, params) }
                     }
                 }
@@ -1020,8 +997,8 @@ class ReaderService : AccessibilityService() {
             params.type = t
             if (runCatching { wm.addView(root, params) }.isSuccess) { added = true; break }
         }
-        if (!added) return
-        overlay = root; bubble = bub; feedback = fb; countView = cnt; overlayAt = SystemClock.uptimeMillis()
+        if (!added) { android.util.Log.w("PackRota", "bolha: o Android não deixou mostrar"); return }
+        overlayParams = params; overlay = root; bubble = bub; feedback = fb; countView = cnt; overlayAt = SystemClock.uptimeMillis()
         root.alpha = 0f; root.scaleX = 0.85f; root.scaleY = 0.85f
         root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
         root.post { snapToEdge(wm, root, params) }
@@ -1031,6 +1008,18 @@ class ReaderService : AccessibilityService() {
     private fun hideOverlay() {
         overlay?.let { runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }
         overlay = null; bubble = null; feedback = null; countView = null
+    }
+
+    /** Tablet girou: a bolha volta para a mesma beirada, dentro da tela nova. */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        main.post {
+            val v = overlay ?: return@post; val p = overlayParams ?: return@post; val dm = resources.displayMetrics
+            if (snapping) return@post
+            p.x = if (dockRight) maxOf(0, dm.widthPixels - v.width) else 0
+            p.y = p.y.coerceIn(dp(24), maxOf(dp(24), dm.heightPixels - v.height - dp(48)))
+            if (v.isAttachedToWindow) runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(v, p) }
+        }
     }
 
     private fun snapToEdge(wm: WindowManager, v: View, p: WindowManager.LayoutParams) {

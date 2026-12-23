@@ -133,12 +133,6 @@ object Store {
     private fun restoreSeen(keys: List<String>) { seen.clear(); keys.forEach { k -> byKey[k]?.let { seen += it } } }
 
     @Synchronized
-    fun remove(ctx: Context, index: Int) {
-        load(ctx)
-        if (index in items.indices) { val k = seenKeys(); items.removeAt(index); reindex(); restoreSeen(k); save(ctx) }
-    }
-
-    @Synchronized
     fun removeAll(ctx: Context, list: List<Delivery>) {
         load(ctx)
         val keys = list.map { key(it) }.toSet()
@@ -160,7 +154,7 @@ object Store {
         if (s != null) runCatching {
             val a = JSONArray(s)
             for (k in 0 until a.length()) {
-                val o = a.getJSONObject(k)
+                val o = a.optJSONObject(k) ?: continue        // um item estragado não leva os outros
                 items += Delivery(
                     o.optString("name"), o.optString("street"), o.optString("number"), o.optString("comp"),
                     o.optString("district"), o.optString("city"), o.optString("state"), o.optInt("count", 1), o.optString("raw"),

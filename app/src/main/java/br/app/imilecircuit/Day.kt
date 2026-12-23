@@ -15,7 +15,13 @@ class Day(val items: List<Delivery>, val route: List<Organizer.Stop>, val out: L
             val route = Route.apply(mine, Route.load(ctx, Store.listId(ctx)))
             return Day(items, route, out, Region.check(items, route, out))
         }
-        fun stops(n: Int) = "$n " + if (n == 1) "parada" else "paradas"
-        fun packs(n: Int) = "$n " + if (n == 1) "pacote" else "pacotes"
+        /** Valor digitado: aceita "2,70", "2.70", "R$ 2,70" e "1.234,50". */
+        fun money(s: String?): Double {
+            val t = s?.replace("R$", "")?.filterNot { it.isWhitespace() || it == '\u00A0' } ?: return 0.0
+            return (if (',' in t) t.replace(".", "").replace(',', '.') else t).toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+        }
+        fun count(n: Int, one: String, many: String) = "$n " + if (n == 1) one else many
+        fun stops(n: Int) = count(n, "parada", "paradas")
+        fun packs(n: Int) = count(n, "pacote", "pacotes")
     }
 }

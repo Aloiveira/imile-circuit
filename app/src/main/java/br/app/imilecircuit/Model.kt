@@ -98,6 +98,9 @@ object Address {
         "sao paulo" to "SP", "sergipe" to "SE", "tocantins" to "TO"
     )
 
+    /** Inclui os espaços especiais que alguns celulares põem no texto. */
+    private val SPACES = Regex("[\\s\\u00A0\\u2000-\\u200A\\u202F\\u3000]+")
+
     fun isState(s: String) = toUf(s.trim(' ', ',')) != null
 
     private fun toUf(s: String): String? {
@@ -115,7 +118,7 @@ object Address {
      * com o que deu para ler, marcada para conferir. Assim nenhuma entrega fica de fora.
      */
     fun loose(full: String, name: String, count: Int): Delivery {
-        val s = full.replace(Regex("\\s+"), " ").trim(',', ' ', '.')
+        val s = full.replace(SPACES, " ").trim(',', ' ', '.')
         val parts = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         val first = parts.firstOrNull() ?: s
         val m = numberSplit.find(first)
@@ -128,7 +131,7 @@ object Address {
 
     /** Devolve null se o endereço não terminar em "Cidade,Estado" (lido cortado). */
     fun split(full: String, name: String, count: Int): Delivery? {
-        val s = full.replace(Regex("\\s*,\\s*"), ",").replace(Regex("\\s+"), " ").trim(',', ' ', '.')
+        val s = full.replace(SPACES, " ").replace(Regex(" ?, ?"), ",").trim(',', ' ', '.')
         val parts = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size < 3) return null
         val rest = parts.toMutableList()

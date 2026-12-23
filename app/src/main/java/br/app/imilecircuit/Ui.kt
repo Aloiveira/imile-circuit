@@ -41,9 +41,7 @@ object C {
     val warnSoft get() = c(0xFFF0DC, 0x3A2A14)
     // levam texto branco em cima; um pouco mais claras no escuro, para o botão aparecer no fundo
     val fill get() = c(0x006875, 0x007F8D)
-    val fill2 get() = c(0x006875, 0x007F8D)
     val orangeFill get() = c(0xB04A00, 0xBF5200)
-    val orangeDeep get() = c(0xB04A00, 0xBF5200)
     val okFill get() = c(0x2F7A17, 0x38851F)
     val dangerFill get() = c(0xC22B35, 0xD03A43)
     val warnFill get() = c(0xA85200, 0xBF5200)
@@ -51,7 +49,6 @@ object C {
     // topo das telas: igual nos dois modos
     val head = Color.parseColor("#003C46")
     val top = Color.parseColor("#004F5B")
-    val top2 = Color.parseColor("#004F5B")
     val topSub = Color.parseColor("#D5E8EA")
     val topOk = Color.parseColor("#A6E57F")
 }
@@ -106,6 +103,30 @@ object Theme {
         a.window.statusBarColor = status; a.window.navigationBarColor = nav
         a.window.decorView.systemUiVisibility = if (C.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     }
+}
+
+/** Tamanho da tela. Celular fica como sempre foi; no tablet o app gira e aproveita a largura. */
+object Fit {
+    /** Largura máxima do conteúdo numa coluna só, e de cada janela que sobe de baixo. */
+    const val PAGE = 720; const val SHEET = 560
+    fun isTablet(smallestDp: Int) = smallestDp >= 600
+    /** Cabem duas colunas (tablet deitado). */
+    fun isWide(smallestDp: Int, widthDp: Int) = isTablet(smallestDp) && widthDp >= 840
+    /** Margem de cada lado para o conteúdo não passar de [max], nunca menor que [min]. */
+    fun side(widthDp: Int, max: Int, min: Int) = maxOf(min, (widthDp - max) / 2)
+
+    fun tablet(c: Context) = isTablet(c.resources.configuration.smallestScreenWidthDp)
+    fun wide(c: Context) = c.resources.configuration.let { isWide(it.smallestScreenWidthDp, it.screenWidthDp) }
+    fun side(c: Context, max: Int, min: Int) = c.dp(side(c.resources.configuration.screenWidthDp, max, min))
+    /** Celular em pé, como no manifesto; tablet segue o giro da pessoa. */
+    fun turn(a: android.app.Activity) {
+        val want = if (tablet(a)) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (a.requestedOrientation != want) a.requestedOrientation = want
+    }
+    /** Janela que sobe de baixo: largura toda no celular, centralizada no tablet. */
+    fun sheet(c: Context) = if (c.resources.configuration.screenWidthDp >= 600) c.dp(SHEET) else android.view.ViewGroup.LayoutParams.MATCH_PARENT
+    /** Aviso por cima dos outros apps: quase a tela toda no celular, sem esticar no tablet. */
+    fun floating(c: Context, marginDp: Int) = minOf(c.resources.displayMetrics.widthPixels - c.dp(marginDp), c.dp(480))
 }
 
 fun Context.dp(v: Number): Int = (v.toFloat() * resources.displayMetrics.density + 0.5f).toInt()

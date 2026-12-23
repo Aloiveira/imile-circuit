@@ -49,7 +49,8 @@ class RouteMapView(ctx: Context) : View(ctx) {
     private var lat0 = 0.0; private var lon0 = 0.0; private var ready = false; private var fitted = false
     private val dark = C.dark
 
-    fun origin(center: Pair<Double, Double>) { lat0 = center.first; lon0 = center.second; ready = true }
+    /** Vale a primeira: as ruas já desenhadas dependem dela. */
+    fun origin(center: Pair<Double, Double>) { if (ready) return; lat0 = center.first; lon0 = center.second; ready = true }
     private fun mx(lon: Double) = ((lon - lon0) * 111_195 * cos(Math.toRadians(lat0))).toFloat()
     private fun my(lat: Double) = (-(lat - lat0) * 111_195).toFloat()
     private fun sx(x: Float) = x * cam.scale + cam.tx

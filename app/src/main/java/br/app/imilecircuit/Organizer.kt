@@ -17,10 +17,14 @@ object Organizer {
     data class Norm(
         val street: String, val skey: String, val number: String, val comp: String,
         val condo: String, val district: String, val city: String, val state: String,
-        val suggest: String = ""      // "rua|número|complemento" sugerido quando o número vem antes da rua (só com sua confirmação)
+        val suggest: String = "",     // "rua|número|complemento" sugerido quando o número vem antes da rua (só com sua confirmação)
+        val own: String = "",         // sem número: resumo do endereço inteiro, para "Rua X casa 1" não ser o mesmo lugar que "Rua X casa 9"
+        val bare: String = ""         // rua como foi lida, quando foi a memória que completou o tipo ("São João" -> "Rua São João")
     ) {
         /** Identifica o lugar: rua, número e tipo (Rua, Avenida…), para juntar ou separar um sem arrastar o outro. */
-        val place: String get() = plainPlace + (kind?.let { "|$it" } ?: "")
+        val place: String get() = if (number.isEmpty() && own.isNotEmpty()) plainPlace + "|" + (kind ?: "") + "|#" + own else kindPlace
+        /** Sem o resumo: jeito como as junções de paradas sem número eram guardadas até a 9.2. */
+        val kindPlace: String get() = plainPlace + (kind?.let { "|$it" } ?: "")
         val plainPlace: String get() = skey.replace(" ", "") + "|" + number      // formato das versões antigas
         val kind: String? get() = typeOf(street)
     }
@@ -175,8 +179,10 @@ object Organizer {
             val rest = (ws.drop(used) + toks.drop(1 + ws.size)).joinToString(" ")
             suggest = name + "|" + toks[0].trimStart('0').ifEmpty { "0" } + "|" + rest
         }
+        val own = if (number.isEmpty()) norm(raw).ifBlank { norm(d.name) }.let { "%08x".format(it.hashCode()) } else ""
+        val bare = if (useKnown && !typed && typeOf(finalStreet) != null) pretty else ""
         return Norm(finalStreet.ifBlank { d.street }, streetKey(finalStreet), if (finalStreet.isBlank() && suggest.isNotEmpty()) "" else number,      // "326, Rua X": sem repetir o 326
-             comp.joinToString(" "), condo, canonicalDistrict(ctx, district), city, state, suggest)
+             comp.joinToString(" "), condo, canonicalDistrict(ctx, district), city, state, suggest, own, bare)
     }
 
     private fun streetKey(street: String): String {
@@ -229,13 +235,13 @@ object Organizer {
 
     /** CEP e posição de cada parada. Rua repetida na cidade: vale a que fica perto do resto da rota, se for bem mais perto. */
     private fun locate(ctx: Context, stops: List<Stop>) {
-        class Opt(val cep: Int, val pos: Pair<Double, Double>?)
+        class Opt(val cep: Int, val pos: Pair<Double, Double>?, val street: Streets.Street, val gap: Int)
         val opts = stops.map { st ->
             val num = st.number.filter(Char::isDigit).toIntOrNull(); val kind = typeOf(st.street)
             val all = Streets.find(ctx, streetKey(st.street), st.city).filter { kind == null || plain(it.type) == kind }
             val hood = Streets.keyOf(plain(st.district))
             val near = all.filter { s -> hood.length > 3 && s.hoods.any { Streets.keyOf(it) == hood } }.ifEmpty { all }
-            near.flatMap { s -> s.ceps(num).map { Opt(it, s.place(it, num)) } }
+            near.flatMap { s -> s.ceps(num).map { Opt(it, s.place(it, num), s, s.gap(it, num)) } }
         }
         val sure = opts.filter { it.size == 1 }.mapNotNull { it[0].pos }
         fun mid(v: List<Double>) = v.sorted()[v.size / 2]
@@ -249,8 +255,21 @@ object Organizer {
                 byDist.size == 1 || Route.meters(center, byDist[1].pos!!) > 2 * Route.meters(center, byDist[0].pos!!) + 1500 -> byDist[0]
                 else -> null
             }
-            st.cep = pick?.cep; if (pick != null) st.ceps = setOf(pick.cep)
-            st.pos = (pick ?: byDist.firstOrNull())?.pos
+            st.cep = pick?.cep?.takeIf { it > 0 }; if (pick != null) st.ceps = setOf(pick.cep)
+            if (0 in st.ceps) st.ceps = emptySet()      // 0 = CEP desconhecido: pode ser qualquer um, então não tira a parada da rota
+            // dúvida só entre dois trechos da mesma rua: vale o que tem uma casa conhecida mais perto desse número
+            st.pos = (pick ?: byDist.firstOrNull()?.let { a -> byDist.filter { it.street === a.street }.minByOrNull { it.gap } })?.pos
+        }
+    }
+
+    /** A memória só completa "São João" para "Rua São João" se a lista não tiver Rua E Avenida São João com esse número. */
+    private fun untype(norms: List<Norm>, sameKinds: Set<String>): List<Norm> {
+        if (norms.none { it.bare.isNotEmpty() }) return norms
+        fun key(n: Norm) = n.skey.replace(" ", "") + "|" + n.number
+        val read = norms.filter { it.bare.isEmpty() && it.kind != null }.groupBy { key(it) }.mapValues { (_, v) -> v.map { it.kind }.distinct() }
+        return norms.map { n ->
+            val k = if (n.bare.isEmpty()) emptyList() else read[key(n)].orEmpty(); val s = n.skey.replace(" ", "")
+            if (k.any { a -> k.any { b -> a != b && kindPair(s, a, b) !in sameKinds } }) n.copy(street = n.bare, skey = streetKey(n.bare), bare = "") else n
         }
     }
 
@@ -265,7 +284,8 @@ object Organizer {
 
         // se aprendeu rua nova, repete: o resultado não depende da ordem da lista
         val gen = Memory.gen
-        val norms = list.map { normalize(ctx, it) }.let { n -> if (Memory.gen == gen) n else list.map { normalize(ctx, it) } }.mapIndexed { i, n -> official(ctx, n, list[i]) }
+        val norms = list.map { normalize(ctx, it) }.let { n -> if (Memory.gen == gen) n else list.map { normalize(ctx, it) } }
+            .let { untype(it, sameKinds) }.mapIndexed { i, n -> official(ctx, n, list[i]) }
         fun split(n: Norm) = n.place in separate || n.plainPlace in separate
         Memory.save(ctx)
         val parent = IntArray(norms.size) { it }
@@ -292,11 +312,16 @@ object Organizer {
         norms.indices.filter { norms[it].number.isEmpty() && !list[it].partial && list[it].raw.isNotBlank() }.groupBy { norm(list[it].raw) }.values.forEach { g -> g.drop(1).forEach { union(it, g[0]) } }
         // junções feitas à mão
         if (merges.isNotEmpty()) {
-            val byPlace = norms.indices.groupBy { norms[it].place }; val old = norms.indices.groupBy { norms[it].plainPlace }
+            val byPlace = norms.indices.groupBy { norms[it].place }
+            // formatos antigos; sem número, só quando não há dúvida de qual parada é
+            val old = norms.indices.filter { norms[it].number.isNotEmpty() }.groupBy { norms[it].plainPlace } +
+                norms.indices.filter { norms[it].number.isEmpty() }.groupBy { norms[it].kindPlace }.filterValues { v -> v.map { norms[it].place }.distinct().size == 1 }
             for ((pa, pb) in merges) {
                 if (pa in separate || pb in separate) continue
                 val ga = byPlace[pa] ?: old[pa] ?: continue; val gb = byPlace[pb] ?: old[pb] ?: continue
-                (ga + gb).forEach { union(it, ga[0]) }
+                // rua de mesmo nome em outra cidade não entra na junção
+                val pairs = ga.flatMap { x -> gb.filter { y -> sameCity(norms[x], norms[y]) }.map { y -> x to y } }
+                if (pairs.isEmpty()) (ga + gb).forEach { union(it, ga[0]) } else pairs.forEach { (x, y) -> union(x, y) }
             }
         }
 
@@ -359,7 +384,9 @@ object Organizer {
         val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
         val set = p.getStringSet("juntar", emptySet())!!.toMutableSet()
         val sep = p.getStringSet("separar", emptySet())!!.toMutableSet()
-        val pa = a.places.first(); val pb = b.places.first()
+        // de preferência um cliente com número: a junção vale também nos outros dias
+        fun key(s: Stop) = (s.clients.firstOrNull { it.second.number.isNotEmpty() } ?: s.clients.first()).second.place
+        val pa = key(a); val pb = key(b)
         set += "$pa§$pb"
         sep -= a.places; sep -= b.places
         // "Rua X" e "Estrada X", mesmo número: você confirmou que é a mesma rua, então vale para todos os números dela
@@ -462,7 +489,7 @@ object Organizer {
     /** Separa a parada: cada número volta a ser uma parada própria (desfaz condomínio e junções à mão). */
     fun separate(ctx: Context, s: Stop) {
         val p = ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE)
-        val set = p.getStringSet("juntar", emptySet())!!.filterNot { m -> m.split("§").any { it in s.places } }.toSet()
+        val set = p.getStringSet("juntar", emptySet())!!.filterNot { m -> m.split("§").any { it in s.places || s.clients.any { c -> c.second.kindPlace == it } } }.toSet()
         val sep = p.getStringSet("separar", emptySet())!!.toMutableSet().apply { addAll(s.places) }
         // desfaz também o "é a mesma rua" (Rua/Estrada), se era isso que juntava
         val kinds = s.clients.mapNotNull { typeOf(it.second.street) }.toSet()

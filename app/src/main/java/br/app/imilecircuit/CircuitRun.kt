@@ -35,6 +35,7 @@ class Halt(message: String) : RuntimeException(message)
 class CircuitRun(private val hands: Hands, private val plan: List<Want>, private val progress: (String) -> Unit = {}) {
     companion object {
         const val WRONG_ROUTE = "Abra no Circuit a rota que você importou"
+        const val NO_LIST = "Não vejo a lista de paradas. Abra a rota importada e puxe a lista para cima"
         private val NEVER = setOf("refinar", "confirmar", "otimizar", "otimizar rota", "iniciar rota", "remover", "remover parada", "duplicar", "duplicar parada", "mudar endereço", "marcar rota", "limpar")
     }
     private enum class On { LIST, EDIT, SHEET, OTHER }
@@ -51,13 +52,15 @@ class CircuitRun(private val hands: Hands, private val plan: List<Want>, private
         var stopped: String? = null
         try { work() } catch (h: Halt) { stopped = h.message }
         val left = plan.indices.filter { it !in ok }.map { i -> plan[i].let { "${it.title} (${Day.packs(it.qty)})" } to (why[i] ?: "não chegou a ser conferida") }
-        return CircuitPlan.Result(plan.size, ok.size, if (stopped == WRONG_ROUTE) emptyList() else left, stopped)
+        return CircuitPlan.Result(plan.size, ok.size, if (stopped == WRONG_ROUTE || stopped == NO_LIST) emptyList() else left, stopped)
     }
 
     private fun work() {
         progress("Lendo a rota…")
-        listScreen(until(2500) { on(it) == On.LIST } ?: throw Halt(WRONG_ROUTE))
+        listScreen(until(2500) { on(it) == On.LIST } ?: throw Halt(NO_LIST))
         val rows = scan()
+        // lista recolhida: só dá para ver a partida e um pedaço de linha
+        if (rows.none { it.addr != null }) throw Halt(NO_LIST)
         if (!CircuitPlan.looksRight(plan, rows)) throw Halt(WRONG_ROUTE)
         val m = CircuitPlan.match(plan, rows)
         for (i in plan.indices) {

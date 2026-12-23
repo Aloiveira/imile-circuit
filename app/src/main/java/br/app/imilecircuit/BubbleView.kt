@@ -18,10 +18,8 @@ import android.view.animation.LinearInterpolator
  */
 class BubbleView(ctx: Context) : View(ctx) {
 
-    var count = 0                     // mantido por compatibilidade; o número fica na cápsula
     var auto = false
         set(v) { field = v; if (v) spin.start() else spin.cancel(); invalidate() }
-    var busy = false
 
     private val d = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)

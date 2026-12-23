@@ -36,6 +36,12 @@ object Route {
         if (p == null) { now.edit().remove("antes").apply(); return }
         now.edit().putString("antes", JSONObject().put("lista", listId).put("ordem", JSONArray(p.order)).put("primeira", p.first ?: "").put("ultima", p.last ?: "").toString()).apply()
     }
+    /** O endereço foi corrigido: a parada continua no lugar que você escolheu. */
+    fun rename(ctx: Context, listId: String, from: String, to: String) {
+        if (from == to) return
+        fun fix(p: Plan) = Plan(p.order.map { if (it == from) to else it }.distinct(), if (p.first == from) to else p.first, if (p.last == from) to else p.last)
+        load(ctx, listId)?.let { save(ctx, listId, fix(it)) }; loadBefore(ctx, listId)?.let { saveBefore(ctx, listId, fix(it)) }
+    }
     fun loadBefore(ctx: Context, listId: String): Plan? = read(ctx, listId, "antes")
     fun clear(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
 

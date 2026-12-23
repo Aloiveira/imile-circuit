@@ -106,8 +106,9 @@ object Memory {
     @Synchronized
     fun clear(ctx: Context) {
         load(ctx)
-        streets.clear(); corrections.clear(); dirty = false; gen++; Organizer.invalidate()
+        streets.clear(); corrections.clear(); dirty = false; gen++
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         ctx.getSharedPreferences("organizador", Context.MODE_PRIVATE).edit().clear().apply()
+        Organizer.invalidate()      // por último: antes disso a tela podia montar a lista com as junções antigas
     }
 }

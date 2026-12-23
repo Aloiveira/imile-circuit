@@ -20,6 +20,8 @@ object Streets {
             if (n == null || all.size <= 1) return all
             return segs.filter { it.odd == (n % 2 == 1) && n in it.from..it.to }.map { it.cep }.toSet().ifEmpty { all }
         }
+        /** Distância, em números, até a casa conhecida mais próxima nesse CEP. */
+        fun gap(cep: Int, n: Int?): Int = if (n == null) 0 else points[cep]?.minOfOrNull { kotlin.math.abs(it.number - n) } ?: Int.MAX_VALUE
         /** Posição aproximada da casa: entre os dois números conhecidos mais próximos. */
         fun place(cep: Int, n: Int?): Pair<Double, Double>? {
             val p = points[cep]?.takeIf { it.isNotEmpty() } ?: return null

@@ -68,5 +68,5 @@ object Xlsx {
 
     private fun col(i: Int): String = if (i < 26) ('A' + i).toString() else col(i / 26 - 1) + ('A' + i % 26)
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-        .filter { it == '\t' || it == '\n' || it >= ' ' }
+        .filter { it == '\t' || it == '\n' || it in ' '..'\uFFFD' }
 }

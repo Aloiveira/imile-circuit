@@ -56,6 +56,10 @@ class ScanActivity : ComponentActivity() {
     private lateinit var hint: TextView
     private var camera: Camera? = null
     private var torch = false
+    private var opening = false      // câmera aberta ou abrindo
+    private var stops: List<Organizer.Stop> = emptyList()
+    private var read: List<Delivery> = emptyList()      // lista usada nos alvos
+    private lateinit var undoBtn: TextView
 
     private val executor = Executors.newSingleThreadExecutor()
     private val barcodes by lazy {
@@ -70,7 +74,6 @@ class ScanActivity : ComponentActivity() {
     private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull() }
 
     private var targets: List<Target> = emptyList()
-    private var totalPackages = 0
     @Volatile private var pauseUntil = 0L
     @Volatile private var lastCode = ""
     @Volatile private var lastAt = 0L
@@ -79,17 +82,25 @@ class ScanActivity : ComponentActivity() {
     private var unknownHits = 0
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startCamera() else { hint.text = "Sem permissão da câmera. Libere em Configurações para bipar."; }
+        if (!ok) { hint.text = "Sem permissão da câmera. Libere em Configurações para bipar."; }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         C.dark = Theme.isDark(this)
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.BLACK
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)      // a tela não apaga no meio da bipagem
+        Fit.turn(this)
         buildUi()
         loadTargets()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
-        else askCamera.launch(Manifest.permission.CAMERA)
+        if (!allowed()) askCamera.launch(Manifest.permission.CAMERA)
+    }
+    private fun allowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    /** Abre a câmera aqui: vale também para quem liberou a permissão em Configurações e voltou. */
+    override fun onResume() {
+        super.onResume()
+        if (read != Store.all(this)) loadTargets()      // a bolha pode ter lido mais pacotes com a câmera aberta
+        if (!opening && allowed()) { opening = true; hint.text = AIM; startCamera() }
     }
 
     override fun onDestroy() {
@@ -102,13 +113,20 @@ class ScanActivity : ComponentActivity() {
         val day = Day.load(this)
         targets = day.route.flatMapIndexed { i, st -> st.clients.map { (d, n) -> Target(ScanStore.clientKey(d), d, n, i + 1, st.title) } } +
             day.out.flatMap { st -> st.clients.map { (d, n) -> Target(ScanStore.clientKey(d), d, n, 0, st.title) } }      // 0 = fora do meu CEP
-        totalPackages = targets.filter { it.stopNo > 0 }.sumOf { it.d.qty }
+        stops = day.route; read = day.items
         updateProgress()
     }
 
     private fun updateProgress() {
-        val done = ScanStore.totalScanned(this)
-        progress.text = "$done de $totalPackages pacotes bipados"
+        val p = ScanStore.progress(this, stops)
+        progress.text = "${p.done} de ${Day.packs(p.total)}" + if (p.extra > 0) " · ${p.extra} a mais" else ""
+    }
+
+    /** Desfaz o último bipe. O mesmo pacote só volta a contar alguns segundos depois, para dar tempo de tirá-lo da frente. */
+    private fun undoLast() {
+        if (!ScanStore.undo(this)) return
+        lastAt = SystemClock.uptimeMillis(); pauseUntil = lastAt + 1500
+        undoBtn.visibility = View.GONE; resultCard.visibility = View.INVISIBLE; hint.text = "Desfeito. Pode bipar de novo"; updateProgress()
     }
 
     // ------------------------------------------------------------ tela
@@ -141,9 +159,9 @@ class ScanActivity : ComponentActivity() {
 
         // dica + resultado embaixo
         val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(22))
+            orientation = LinearLayout.VERTICAL; Fit.side(this@ScanActivity, Fit.SHEET, 14).let { setPadding(it, dp(10), it, dp(22)) }
         }
-        hint = label("Aponte para o código de barras do pacote", 16f, Color.WHITE, true).apply {
+        hint = label(AIM, 16f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; background = rounded(Color.argb(170, 0, 0, 0), 99); setPadding(dp(14), dp(9), dp(14), dp(9))
         }
         bottom.addView(hint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -162,6 +180,10 @@ class ScanActivity : ComponentActivity() {
         resInfo = label("", 14f, C.ok, true).apply { setPadding(0, dp(6), 0, 0) }
         txt.addView(resTitle); txt.addView(resSub); txt.addView(resInfo)
         resultCard.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        undoBtn = label("Desfazer", 16f, C.primary, true).apply {
+            gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48); setPadding(dp(12), dp(8), dp(4), dp(8)); isClickable = true; visibility = View.GONE; contentDescription = "Desfazer o último bipe"; setOnClickListener { undoLast() }
+        }
+        resultCard.addView(undoBtn)
         bottom.addView(resultCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
@@ -175,9 +197,10 @@ class ScanActivity : ComponentActivity() {
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
     }
 
+    private companion object { const val AIM = "Aponte para o código de barras do pacote" }
     private enum class Kind { OK, REPEAT, UNKNOWN, EXTRA }
 
-    private fun show(kind: Kind, number: String, title: String, sub: String, info: String) {
+    private fun show(kind: Kind, number: String, title: String, sub: String, info: String, undo: Boolean = false) {
         val color = when (kind) { Kind.OK -> C.ok; Kind.REPEAT, Kind.EXTRA -> C.warn; Kind.UNKNOWN -> C.danger }
         val solid = when (kind) { Kind.OK -> C.okFill; Kind.REPEAT, Kind.EXTRA -> C.warnFill; Kind.UNKNOWN -> C.dangerFill }
         resNumber.text = number
@@ -185,6 +208,7 @@ class ScanActivity : ComponentActivity() {
         resNumber.textSize = if (number.length > 3) 18f else 28f
         resTitle.text = title; resSub.text = sub
         resInfo.text = info; resInfo.setTextColor(color)
+        undoBtn.visibility = if (undo) View.VISIBLE else View.GONE
         resultCard.visibility = View.VISIBLE
         resultCard.scaleX = 0.94f; resultCard.scaleY = 0.94f
         resultCard.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
@@ -209,7 +233,7 @@ class ScanActivity : ComponentActivity() {
             analysis.setAnalyzer(executor) { analyze(it) }
             provider.unbindAll()
             camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pv, analysis)
-            }.onFailure { hint.text = "Não deu para abrir a câmera. Feche outros apps que usam a câmera e tente de novo." }
+            }.onFailure { opening = false; hint.text = "Não deu para abrir a câmera. Feche outros apps que usam a câmera e tente de novo." }
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -280,8 +304,8 @@ class ScanActivity : ComponentActivity() {
         } else {
             ScanStore.register(this, t.key, code)
             val n = ScanStore.scannedFor(this, t.key)
-            if (n > needed) show(Kind.EXTRA, "${t.stopNo}", t.stopTitle, clientLine(t), "Atenção: $n pacotes, esperado $needed")
-            else show(Kind.OK, "${t.stopNo}", t.stopTitle, clientLine(t), "Pacote $n de $needed  ✓")
+            if (n > needed) show(Kind.EXTRA, "${t.stopNo}", t.stopTitle, clientLine(t), "A mais: $n bipados, esperado $needed", undo = true)
+            else show(Kind.OK, "${t.stopNo}", t.stopTitle, clientLine(t), "Pacote $n de $needed  ✓", undo = true)
         }
         hint.text = "Parada ${t.stopNo} — escreva o número no pacote"
         pauseUntil = SystemClock.uptimeMillis() + 900

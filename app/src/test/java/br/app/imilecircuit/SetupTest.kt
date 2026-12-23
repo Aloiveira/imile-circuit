@@ -121,6 +121,22 @@ class SetupTest {
         assertEquals(Setup.Leitura.CONFERINDO, Setup.leitura(true, false, 4_999)); assertEquals(Setup.Leitura.PARADA, Setup.leitura(true, false, 5_000))
         assertEquals(Setup.Leitura.ATIVA, Setup.leitura(true, true, 0)); assertEquals(Setup.Leitura.DESLIGADA, Setup.leitura(false, true, 9_000))
     }
+    @Test fun nuncaAbreAsEntregasSemABolha() {
+        assertEquals(Setup.Abrir.ABRE, Setup.aoAbrir(Setup.leitura(true, true, 0)))
+        assertEquals(Setup.Abrir.ESPERA, Setup.aoAbrir(Setup.leitura(true, false, 0)))
+        assertEquals(Setup.Abrir.AVISA, Setup.aoAbrir(Setup.leitura(true, false, Setup.ESPERA_MS)))
+        assertEquals(Setup.Abrir.GUIA, Setup.aoAbrir(Setup.leitura(false, false, 0)))
+    }
+    @Test fun abrirDesfazOXMesmoSemOServico() {
+        val p = ctx.getSharedPreferences("config", android.content.Context.MODE_PRIVATE)
+        p.edit().putBoolean("bolha_fechada", true).commit()
+        ReaderService.wakeUp(ctx)
+        assertFalse(p.getBoolean("bolha_fechada", true))
+    }
+    @Test fun inicioAutomaticoSoNaXiaomiEUmaVez() {
+        assertTrue(Setup.faltaInicio(ctx, "Xiaomi")); assertFalse(Setup.faltaInicio(ctx, "Blackview"))
+        Setup.inicioFeito(ctx); assertFalse(Setup.faltaInicio(ctx, "Xiaomi"))
+    }
     @Test fun marcaSoTrocaAPalavra() {
         assertEquals("Apps instalados", Setup.secao("Samsung samsung")); assertEquals("Apps baixados", Setup.secao("MarcaNova")); assertEquals("Apps baixados", Setup.secao("Xiaomi POCO"))
         assertTrue(Setup.xiaomi("Xiaomi Redmi")); assertFalse(Setup.xiaomi("Motorola"))

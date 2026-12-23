@@ -53,6 +53,7 @@ class MapActivity : Activity() {
         Theme.apply(this)
         super.onCreate(b)
         Theme.bars(this, C.head, C.cardHi)
+        Fit.turn(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg); fitsSystemWindows = true }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(C.head); setPadding(dp(8), dp(8), dp(14), dp(10)) }
         top.addView(icon(R.drawable.ic_close, Color.WHITE, 24).apply { contentDescription = "Voltar"; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { leave() } }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -72,30 +73,55 @@ class MapActivity : Activity() {
         frame.addView(map, FrameLayout.LayoutParams(-1, -1))
         frame.addView(label("© OpenStreetMap", 12f, C.mute).apply { setPadding(dp(7), dp(3), dp(7), dp(3)); background = rounded(C.card, 8); alpha = 0.88f; setOnClickListener { credits() } },
             FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(10), dp(10), 0, 0) })
-        body.addView(frame, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(12), dp(12), dp(12), dp(150)) })
+        body.addView(frame, FrameLayout.LayoutParams(-1, -1))
         tools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; elevation = dp(6).toFloat() }
         fun tool(res: Int, what: String, act: () -> Unit) = tools.addView(FrameLayout(this).apply {
             background = touchable(rounded(C.cardHi, 16, C.line), ripple(C.primary)); elevation = dp(4).toFloat(); contentDescription = what
             addView(icon(res, C.ink, 24), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)); setOnClickListener { act() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(8) })
         tool(R.drawable.ic_fit, "Ver a rota toda") { map.fit() }; tool(R.drawable.ic_add, "Aproximar") { map.zoom(1.8f) }; tool(R.drawable.ic_remove, "Afastar") { map.zoom(1 / 1.8f) }
-        body.addView(tools, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(14), dp(24), 0) })
-        val r = dp(24).toFloat()
+        body.addView(tools, FrameLayout.LayoutParams(-2, -2))
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; elevation = dp(12).toFloat(); setPadding(dp(16), dp(14), dp(16), dp(14)); isClickable = true
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(C.cardHi); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f); if (C.dark) setStroke(dp(1), C.line) }
         }
         // o mapa não muda de tamanho quando o painel cresce: o painel só passa por cima
         panel.addOnLayoutChangeListener { _, _, pt, _, pb, _, _, _, _ ->
-            val lp = frame.layoutParams as FrameLayout.LayoutParams; val h = pb - pt
+            if (wide) { map.bottomInset = 0f; return@addOnLayoutChangeListener }      // ao lado do mapa: não cobre nada
+            val lp = frame.layoutParams as FrameLayout.LayoutParams; val h = pb - pt + (panel.layoutParams as FrameLayout.LayoutParams).bottomMargin
             if (kind == "principal" && lp.bottomMargin != h + dp(12)) { lp.bottomMargin = h + dp(12); frame.post { frame.requestLayout() } }
             map.bottomInset = maxOf(0, h + dp(8) - lp.bottomMargin).toFloat()
         }
-        body.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        body.addView(panel); arrange()
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); setContentView(root)
         val sel = b?.getString("escolhida"); val g = b?.getBoolean("grupos") ?: false; val v = b?.getFloatArray("vista")
         drawMode = b?.getBoolean("desenhar", true) ?: true; active = b?.getInt("ativo", -1) ?: -1
         load(sel, g, v)
+    }
+    /** A bolha pode ter lido mais pacotes com o mapa aberto: a rota velha não pode ser gravada por cima. */
+    override fun onResume() {
+        super.onResume()
+        val d = day ?: return; if (d.items == Store.all(this)) return
+        // até a rota nova chegar não dá para mexer na velha: janelas fecham, o painel some e os toques não valem
+        Ask.closeOpen(this); cancelJob(); day = null; before = null; undo.clear(); redo.clear(); panel.visibility = View.INVISIBLE; sub.text = "Atualizando…"
+        val g = groups != null; groups = null; load(selected?.id, g, null); selected = null
+    }
+    private var wide = false
+    /** Painel embaixo do mapa (celular e tablet em pé) ou ao lado (tablet deitado). */
+    private fun arrange() {
+        wide = Fit.wide(this) && resources.configuration.let { it.screenWidthDp > it.screenHeightDp }; val r = dp(24).toFloat(); val low = if (wide || Fit.tablet(this)) r else 0f
+        val room = if (wide) dp(400) + dp(12) else 0
+        frame.layoutParams = FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(12), dp(12), dp(12) + room, if (wide) dp(12) else dp(150)) }
+        tools.layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(14), dp(24) + room, 0) }
+        panel.background = android.graphics.drawable.GradientDrawable().apply { setColor(C.cardHi); cornerRadii = floatArrayOf(r, r, r, r, low, low, low, low); if (C.dark) setStroke(dp(1), C.line) }
+        panel.layoutParams = when {
+            wide -> FrameLayout.LayoutParams(dp(400), -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), dp(12)) }
+            Fit.tablet(this) -> FrameLayout.LayoutParams(minOf(dp(600), dp(resources.configuration.screenWidthDp - 24)), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12) }
+            else -> FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+        }
+    }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c); Fit.turn(this); arrange()
+        if (day != null) { draw(); map.post { map.fit(false) } }
     }
     override fun onSaveInstanceState(o: Bundle) {
         super.onSaveInstanceState(o)
@@ -249,6 +275,7 @@ class MapActivity : Activity() {
     }
 
     private fun circled(s: List<Organizer.Stop>) {
+        if (day == null) return
         val g = groups ?: return
         if (s.isEmpty()) { Toast.makeText(this, "Nenhuma parada dentro do círculo", Toast.LENGTH_SHORT).show(); return }
         map.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
@@ -317,10 +344,12 @@ class MapActivity : Activity() {
 
     // ------------------------------------------------------------ ações
     private fun tapped(s: Organizer.Stop) {
+        if (day == null) return
         if (groups != null) { pinned(s); return }
         selected = if (selected === s) null else s; draw()
     }
     private fun crowd(l: List<Organizer.Stop>) {
+        if (day == null) return
         Ask(this, Ask.Kind.INFO, "${l.size} paradas neste ponto", iconRes = R.drawable.ic_pin).options(l.map { s -> Ask.Option("${route.indexOf(s) + 1} · ${s.title}") { tapped(s) } }).other("Fechar").show()
     }
 

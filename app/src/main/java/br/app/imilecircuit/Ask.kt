@@ -47,6 +47,11 @@ class Ask(private val ctx: Context, private val kind: Kind, private val title: S
         val tint get() = when (this) { INFO -> C.primary; WARN -> C.warn; DANGER -> C.danger; OK -> C.ok }
         val soft get() = when (this) { INFO -> C.soft; WARN -> C.warnSoft; DANGER -> C.dangerSoft; OK -> C.okSoft }
     }
+    companion object {
+        private var last: java.lang.ref.WeakReference<Ask>? = null
+        /** Fecha a janela aberta nesta tela sem fazer nada: o que ela mostra não vale mais. */
+        fun closeOpen(ctx: Context) { last?.get()?.takeIf { it.ctx === ctx }?.close {} }
+    }
     class Option(val text: String, val danger: Boolean = false, val act: () -> Unit)
 
     private val dialog = Dialog(ctx)
@@ -115,6 +120,7 @@ class Ask(private val ctx: Context, private val kind: Kind, private val title: S
     }
 
     fun show(): Dialog {
+        last = java.lang.ref.WeakReference(this)
         val inner = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(22), ctx.dp(24), ctx.dp(22), ctx.dp(6)) }
         val head = header(); inner.addView(head)
         fun add(v: View, top: Int) = inner.addView(v, LinearLayout.LayoutParams(FILL, WRAP).apply { topMargin = ctx.dp(top) })

@@ -50,6 +50,27 @@ class RotaTest {
         assertEquals("05791-070", s.cepText); assertNotNull(s.pos); assertEquals("05791-070", Xlsx.rows(listOf(s)).single()[4])
         assertEquals("", stops(d("Ana", "Rua Que Nao Existe Mesmo 65$tail")).single().cepText)
     }
+    @Test fun doisTrechosDaMesmaRuaUsaACasaMaisPerto() {
+        // rua inventada: os dois CEPs aceitam o 300, mas só o segundo tem casa conhecida ao lado dele
+        val line = "zimbauinventada\tSP\tRua\tvila teste\t5000001p2-900;5000002p200-400\t5000001:2,35000,20000 900,35900,20000;5000002:200,39000,20000 298,39100,20000 400,39200,20000\tZimbau Inventada\n"
+        val b = java.io.ByteArrayOutputStream(); java.util.zip.GZIPOutputStream(b).use { it.write(line.toByteArray()) }
+        Streets.source = { _, n -> if (n == "zi") b.toByteArray().inputStream() else null }; Streets.reset()
+        val s = stops(d("Ana", "Rua Zimbau Inventada 300,Vila Teste,São Paulo,São Paulo")).single()
+        assertEquals("", s.cepText); assertEquals(setOf(5000001, 5000002), s.ceps); assertEquals(-23.609, s.pos!!.first, 0.0005)
+    }
+    @Test fun posicoesDaListaOficial() {
+        // o 01001-000 (Praça da Sé) aparece no censo como "não sei" em ruas da cidade inteira: vira CEP 0, desconhecido
+        var bad = 0; var points = 0
+        Streets.all(ctx) { s -> points += s.points.values.sumOf { it.size }; if (1001000 in s.points.keys) bad++ }
+        assertTrue("$points pontos", points > 400_000); assertEquals(0, bad)
+    }
+    @Test fun ruaDeCepDesconhecidoFicaNaRota() {
+        val line = "zimbauinventada\tSP\tRua\tvila teste\t0p2-900\t0:2,35000,20000 900,35900,20000\tZimbau Inventada\n"
+        val b = java.io.ByteArrayOutputStream(); java.util.zip.GZIPOutputStream(b).use { it.write(line.toByteArray()) }
+        Streets.source = { _, n -> if (n == "zi") b.toByteArray().inputStream() else null }; Streets.reset()
+        Store.add(ctx, listOf(d("Ana", "Rua Zimbau Inventada 300,Vila Teste,São Paulo,São Paulo"))); Region.add(ctx, "05791")
+        val day = Day.load(ctx); val s = day.route.single(); assertEquals(0, day.out.size); assertEquals("", s.cepText); assertTrue(s.ceps.isEmpty()); assertNotNull(s.pos)
+    }
     @Test fun nomeErradoViraSugestao() {
         val s = stops(d("Ana", "Rua Francisco Caminhão 65$tail")).single()
         assertEquals("Rua Francisco Caminhão, 65", s.title); assertTrue(s.clients[0].second.suggest, s.clients[0].second.suggest.startsWith("Rua Francisco Caminhoa|65")); assertNotNull(s.review)

@@ -72,10 +72,11 @@ class GuideActivity : Activity() {
         Theme.apply(this)
         super.onCreate(savedInstanceState)
         Theme.bars(this, C.top, C.bg)
+        Fit.turn(this); val lado = Fit.side(this, 600, 20)
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C.bg) }
         val topo = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(C.top)
-            setPadding(dp(20), dp(4), dp(8), dp(4))
+            setPadding(lado, dp(4), lado - dp(12), dp(4))
         }
         progresso = label("", 18f, Color.WHITE, true, fit = true)
         topo.addView(progresso, LinearLayout.LayoutParams(0, WRAP, 1f))
@@ -85,9 +86,9 @@ class GuideActivity : Activity() {
         }
         topo.addView(sairBtn); root.addView(topo)
         scroll = ScrollView(this)
-        col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(20)) }
+        col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(lado, dp(20), lado, dp(20)) }
         scroll.addView(col); root.addView(scroll, LinearLayout.LayoutParams(FULL, 0, 1f))
-        pe = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(14)) }
+        pe = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(lado, dp(4), lado, dp(14)) }
         root.addView(pe, LinearLayout.LayoutParams(FULL, WRAP))
         setContentView(root)
         ajuda = savedInstanceState?.getBoolean(AJUDA) ?: intent.getBooleanExtra(AJUDA, false)
@@ -129,7 +130,7 @@ class GuideActivity : Activity() {
         val e = estado()
         if (!e.ligada && !e.aceitou) return
         if (!GuideScreens.abre(this, t, destaca = t == Tela.LISTA && e.falhas == 0))
-            Ask(this, Ask.Kind.WARN, "Esta tela não abriu", "Abra as Configurações do celular e procure Acessibilidade.").main("Entendi").show()
+            Ask(this, Ask.Kind.WARN, "Esta tela não abriu", "Abra as Configurações do aparelho e procure Acessibilidade.").main("Entendi").show()
     }
 
     private fun sair() {
@@ -183,7 +184,7 @@ class GuideActivity : Activity() {
             Passo.RESPOSTA -> resposta()
             Passo.ESPERA -> { titulo("Só um instante"); texto("Conferindo se a leitura ligou…") }
             Passo.PARADA -> {
-                titulo("A leitura parou."); texto("Reinicie o celular. Não voltou? Desligue e ligue a chave do PackRota.")
+                titulo("A leitura parou."); texto("O aparelho fechou o PackRota. *Desligue a chave do PackRota e ligue de novo.* Não voltou? Reinicie o aparelho.")
                 botao("ABRIR A TELA") { abre(Tela.LISTA) }; pedirAjuda()
             }
             Passo.PRONTO -> pronto()
@@ -203,7 +204,7 @@ class GuideActivity : Activity() {
         ponto("No app de entregas: lê nomes, endereços e pacotes, e rola a lista. Se faltar um endereço, tira uma foto da tela para ler. A foto não é guardada.")
         ponto("No Circuit: lê a rota e põe os pacotes, só quando você pede.")
         ponto("Vê qual app está aberto, para mostrar a bolha.")
-        texto("O PackRota não usa internet. Só sai do celular o que você enviar, como a planilha.")
+        texto("O PackRota não usa internet. Só sai do aparelho o que você enviar, como a planilha.")
         botao("CONCORDO, CONTINUAR") { Setup.aceitou(this); atualiza() }
         link("Agora não") { sair() }
     }
@@ -252,9 +253,9 @@ class GuideActivity : Activity() {
 
     private fun resposta() {
         when (Setup.resposta(this)) {
-            Setup.Resposta.ADMIN -> { titulo("Fale com o responsável"); texto("Este celular é controlado por uma empresa ou responsável. Fale com quem cuida dele.") }
+            Setup.Resposta.ADMIN -> { titulo("Fale com o responsável"); texto("Este aparelho é controlado por uma empresa ou responsável. Fale com quem cuida dele.") }
             Setup.Resposta.PROTECAO -> { titulo("Proteção Avançada"); texto("Essa proteção não aceita o PackRota. Não desligue só por causa dele.") }
-            else -> { titulo("Vamos pedir ajuda"); texto("Este celular pode não ter essa opção. Não é erro seu.") }
+            else -> { titulo("Vamos pedir ajuda"); texto("Este aparelho pode não ter essa opção. Não é erro seu.") }
         }
         botao("PEDIR AJUDA") { ajuda = true; mostra() }
         link("Tentar de novo") { ir(Passo.LIGAR) }; voltar()
@@ -262,10 +263,17 @@ class GuideActivity : Activity() {
 
     private fun pronto() {
         titulo("Tudo pronto!"); texto("Abra a lista de entregas e toque na bolha.")
-        if (Setup.xiaomi(marca) && !Setup.recusouBateria(this) && !GuideScreens.bateriaLivre(this)) {
+        if (Setup.faltaInicio(this, marca)) {
+            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = softCard(18, 6); setPadding(dp(22), dp(20), dp(22), dp(16)) }
+            c.addView(label("Falta 1 passo para a bolha não sumir", 18f, C.ink, true))
+            c.addView(label("Na tela que abrir, procure PackRota e ligue a chave. Depois volte aqui.", 18f, C.mute).apply { setPadding(0, dp(6), 0, dp(12)); setLineSpacing(0f, 1.2f) })
+            c.addView(tecla("ABRIR INÍCIO AUTOMÁTICO", rounded(C.soft, 16), C.primary) { GuideScreens.abreInicio(this) }, LinearLayout.LayoutParams(FULL, WRAP))
+            c.addView(tecla("Já liguei", rounded(Color.TRANSPARENT, 16), C.mute) { Setup.inicioFeito(this); mostra() }, LinearLayout.LayoutParams(FULL, WRAP).apply { topMargin = dp(4) })
+            col.addView(c, LinearLayout.LayoutParams(FULL, WRAP).apply { topMargin = dp(20) })
+        } else if (Setup.xiaomi(marca) && !Setup.recusouBateria(this) && !GuideScreens.bateriaLivre(this)) {
             val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = softCard(18, 6); setPadding(dp(22), dp(20), dp(22), dp(16)) }
             c.addView(label("Para a bolha não sumir", 18f, C.ink, true))
-            c.addView(label("O celular pode fechar o PackRota para economizar bateria.", 18f, C.mute).apply { setPadding(0, dp(6), 0, dp(12)); setLineSpacing(0f, 1.2f) })
+            c.addView(label("O aparelho pode fechar o PackRota para economizar bateria.", 18f, C.mute).apply { setPadding(0, dp(6), 0, dp(12)); setLineSpacing(0f, 1.2f) })
             c.addView(tecla("PERMITIR", rounded(C.soft, 16), C.primary) { GuideScreens.pedeBateria(this) }, LinearLayout.LayoutParams(FULL, WRAP))
             c.addView(tecla("Agora não", rounded(Color.TRANSPARENT, 16), C.mute) { Setup.semBateria(this); mostra() }, LinearLayout.LayoutParams(FULL, WRAP).apply { topMargin = dp(4) })
             col.addView(c, LinearLayout.LayoutParams(FULL, WRAP).apply { topMargin = dp(20) })

@@ -20,15 +20,43 @@ for (c, tp, ti, nm, loc, cep, num), (n, la, lo) in R.items():
     if len(k) < 2: continue
     g = G[(k, c, tp)]; g[0] += n; g[1][' '.join(words(loc))] += n; g[3][f'{ti} {nm}'.strip()] += n
     if num.isdigit() and 0 < int(num) < 100000: g[2][int(cep)][int(num)] += n; v = XY[(k, c, tp, int(cep), int(num))]; v[0] += n; v[1] += la; v[2] += lo
+# CEP usado como "não sei" no censo: aparece em muitas ruas espalhadas pela cidade. Sai das ruas que têm outro CEP.
+where = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0.0, 0.0]))
+for (k, c, tp, cep, num), (n, la, lo) in XY.items(): v = where[cep][(k, c, tp)]; v[0] += n; v[1] += la; v[2] += lo
+def fake(streets):
+    p = [(la / n, lo / n) for n, la, lo in streets.values()]
+    if len(p) < 8: return False
+    a, b = (sorted(x[i] for x in p)[len(p) // 2] for i in (0, 1))
+    return sorted((((x - a) * 111.2) ** 2 + ((y - b) * 101.8) ** 2) ** .5 for x, y in p)[len(p) // 2] > 3      # km
+FAKE = {cep for cep, v in where.items() if fake(v)}; print('CEPs falsos', len(FAKE))
+for (k, c, tp), g in G.items():
+    bad = [x for x in g[2] if x in FAKE]
+    if len(bad) < len(g[2]) and sum(sum(g[2][x].values()) for x in bad) * 2 < sum(sum(v.values()) for v in g[2].values()):
+        for x in bad: del g[2][x]
+        continue
+    for x in bad:                                            # sem outro CEP: guarda a posição com CEP 0 (desconhecido)
+        for num, n in g[2].pop(x).items():
+            g[2][0][num] += n; a = XY[(k, c, tp, 0, num)]; b = XY[(k, c, tp, x, num)]
+            for q in range(3): a[q] += b[q]
 total = collections.Counter()
 for (k, c, tp), g in G.items(): total[(k, c)] += g[0]
+TOL = 30      # metros
 def points(q, cep, nums, most=14):
-    # posições ao longo da rua (número, lat, lon), espaçadas pelos números; o app calcula o resto entre duas delas
-    v = sorted(nums); v = v if len(v) <= most else [v[round(i * (len(v) - 1) / (most - 1))] for i in range(most)]
-    out = []
-    for x in dict.fromkeys(v):
-        n, la, lo = XY[(*q, cep, x)]; out.append((x, round((la / n + 24) * 1e5), round((lo / n + 47) * 1e5)))
-    return out
+    # posições ao longo da rua (número, lat, lon): [most] espaçadas pelos números, para a zona de CEP. O app calcula o resto entre duas delas; onde a numeração é fora de ordem
+    # essa conta erra, então entram pontos extras até nenhuma casa conhecida ficar a mais de TOL metros do lugar.
+    v = sorted(nums); xy = []
+    for x in v:
+        n, la, lo = XY[(*q, cep, x)]; xy.append(((la / n + 24) * 1e5, (lo / n + 47) * 1e5))
+    keep = set(range(len(v))) if len(v) <= most else {round(i * (len(v) - 1) / (most - 1)) for i in range(most)}
+    o = sorted(keep); todo = list(zip(o, o[1:]))
+    while todo:
+        i, j = todo.pop(); worst = 0; at = None
+        for m in range(i + 1, j):
+            f = (v[m] - v[i]) / (v[j] - v[i]); y = xy[i][0] + (xy[j][0] - xy[i][0]) * f - xy[m][0]; x = (xy[i][1] + (xy[j][1] - xy[i][1]) * f - xy[m][1]) * .917
+            e = y * y + x * x
+            if e > worst: worst, at = e, m
+        if at is not None and worst ** .5 * 1.112 > TOL: keep.add(at); todo += [(i, at), (at, j)]
+    return [(v[i], round(xy[i][0]), round(xy[i][1])) for i in sorted(keep)]
 def place(pts, num):
     b = [p for p in pts if p[0] <= num]; a = [p for p in pts if p[0] >= num]
     if not a or not b: return (a or b[::-1])[0][1:]

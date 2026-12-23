@@ -32,6 +32,13 @@ object GuideScreens {
         return listOfNotNull(marcado, comum, Intent(Settings.ACTION_SETTINGS)).any { i -> runCatching { a.startActivity(i) }.isSuccess }
     }
 
+    /** Xiaomi: lista "Início automático". Sem ela, abre a página do app, que tem a mesma chave. */
+    fun abreInicio(a: Activity) {
+        val lista = Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+        val pagina = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.packageName}"))
+        listOf(lista, pagina).any { i -> runCatching { a.startActivity(i) }.isSuccess }
+    }
+
     fun bateriaLivre(ctx: Context) = runCatching { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(true)
     fun pedeBateria(a: Activity) {
         runCatching { a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${a.packageName}"))) }
@@ -66,7 +73,7 @@ object GuideReturn {
             background = s.touchable(s.rounded(C.fill, 16, Color.WHITE, 2)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setOnClickListener { esconde(); runCatching { s.startActivity(intent(s)) } }
         }
-        val p = WindowManager.LayoutParams(s.resources.displayMetrics.widthPixels - s.dp(32), WindowManager.LayoutParams.WRAP_CONTENT,
+        val p = WindowManager.LayoutParams(Fit.floating(s, 32), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = s.dp(72); title = "PackRota voltar"
         }

@@ -28,7 +28,7 @@ import javax.crypto.spec.SecretKeySpec
 object Persist {
     private const val FILE = "packrota-memoria.json"
     private val FILES = listOf("memoria", "organizador")
-    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "resumo_metricas", "periodo", "app_entregas", "enviar_circuit", "meus_ceps", "fora_do_cep_ok")
+    private val CONFIG_KEYS = setOf("historico", "rotas", "precos", "valor_pacote", "valor_antigo", "resumo_metricas", "periodo", "app_entregas", "enviar_circuit", "meus_ceps", "fora_do_cep_ok")
 
     private fun key(): SecretKeySpec =
         SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("PackRota·memória·v1·entregas".toByteArray()), "AES")
@@ -88,7 +88,7 @@ object Persist {
     }
 
     /** Grava a cópia (só se mudou). Rode fora da tela. Devolve true se gravou. */
-    fun save(ctx: Context, force: Boolean = false): Boolean {
+    @Synchronized fun save(ctx: Context, force: Boolean = false): Boolean {
         if (!hasMemory(ctx)) return false
         val plain = body(ctx).toString()
         val hash = MessageDigest.getInstance("SHA-256").digest(plain.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -127,7 +127,7 @@ object Persist {
     }
 
     /** Lê o arquivo escolhido e devolve a memória para o app. */
-    fun load(ctx: Context, uri: Uri) {
+    @Synchronized fun load(ctx: Context, uri: Uri) {
         val text = ctx.contentResolver.openInputStream(uri)!!.use { String(it.readBytes(), Charsets.UTF_8) }
         val f = JSONObject(text)
         require(f.optString("app") == "PackRota" && f.optString("tipo") == "memoria") { "Esse arquivo não é a memória do PackRota" }

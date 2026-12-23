@@ -61,3 +61,10 @@ jobs:
             3. Se aparecer **"Verificar app"**, toque nele e espere.
             4. Se aparecer **"App bloqueado para proteger seu dispositivo"**, pare aqui. Você não fez nada errado: o Google bloqueia apps de fora da Play Store que usam Acessibilidade. **Não desligue o Play Protect.** Mande uma foto da tela para quem te passou o app.
             5. Instalou? Abra o PackRota e siga a tela.
+
+            ## Trocar pela versão nova
+            Já tem o PackRota? Por enquanto, o Android vai recusar a versão nova por cima da antiga ("App não instalado"). Troque assim, antes de ler a lista do dia:
+            1. No PackRota: **Resumo → Memória da região → Salvar cópia agora**. A cópia guarda correções, junções, CEPs e ganhos. A lista e a bipagem do dia não vão junto.
+            2. Só depois de ver **Cópia salva em Download/PackRota ✓** e o arquivo packrota-memoria nessa pasta, desinstale o PackRota e instale o novo.
+            3. Abra o novo e toque em **Agora não** no guia. No Painel, toque em **Restaurar memória** e escolha o arquivo em Download/PackRota.
+            4. No Painel, toque em **CONTINUAR** para ligar a leitura de novo.

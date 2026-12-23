@@ -63,6 +63,12 @@ object Setup {
         else -> Leitura.CONFERINDO
     }
 
+    /** Tocou em "Abrir app de entregas": sem a leitura de pé a bolha não aparece, então nunca abre calado. */
+    enum class Abrir { ABRE, ESPERA, AVISA, GUIA }
+    fun aoAbrir(l: Leitura) = when (l) {
+        Leitura.ATIVA -> Abrir.ABRE; Leitura.CONFERINDO -> Abrir.ESPERA; Leitura.PARADA -> Abrir.AVISA; Leitura.DESLIGADA -> Abrir.GUIA
+    }
+
     fun pedeAjuda(falhas: Int) = falhas >= 2
 
     /** Tempo contado desde que o celular ligou: reiniciar ou mudar a hora não reabre o guia por engano. */
@@ -152,5 +158,8 @@ object Setup {
     fun resposta(ctx: Context): Resposta? = nome<Resposta>(prefs(ctx).getString("guia_resposta", null))
 
     fun semBateria(ctx: Context) = prefs(ctx).edit().putBoolean("guia_bateria_nao", true).apply()
+    /** Xiaomi: sem o "Início automático" a limpeza de apps derruba a leitura e ela não volta. Não dá para o app conferir: a pessoa diz que ligou. */
+    fun inicioFeito(ctx: Context) = prefs(ctx).edit().putBoolean("guia_inicio_ok", true).apply()
+    fun faltaInicio(ctx: Context, marca: String) = xiaomi(marca) && !prefs(ctx).getBoolean("guia_inicio_ok", false)
     fun recusouBateria(ctx: Context) = prefs(ctx).getBoolean("guia_bateria_nao", false)
 }

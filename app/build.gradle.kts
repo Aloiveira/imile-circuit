@@ -10,8 +10,8 @@ android {
         applicationId = "br.app.imilecircuit"
         minSdk = 30
         targetSdk = 34
-        versionCode = 53
-        versionName = "9.2"
+        versionCode = 54
+        versionName = "9.3"
     }
     // Assinatura FIXA: todas as versões saem com a mesma chave, então instalam por cima da anterior.
     // A chave é criada pelo GitHub com a senha do segredo PR_KS_PASS e fica criptografada em signing/.
@@ -27,6 +27,10 @@ android {
         }
         buildTypes { getByName("debug") { signingConfig = signingConfigs.getByName("fixa") } }
     }
+    // O app publicado não sai em modo de teste: o Android 16+ mostra um aviso por cima de cada tela dos apps nesse modo.
+    // Só para testar no computador: -Pdepuravel.
+    if (!project.hasProperty("depuravel")) buildTypes { getByName("debug") { isDebuggable = false } }
+    lint { checkReleaseBuilds = false }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
